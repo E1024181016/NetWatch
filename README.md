@@ -2,7 +2,7 @@
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：2.3.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：2.3.1，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
 - 直接使用：到 [Releases](https://github.com/E1024181016/NetWatch/releases) 下載 `NetWatch-版本.exe`，雙擊即可，不需安裝其他軟體（Windows 10／11 64 位元；畫面使用系統內建的 WebView2，沒有時改用瀏覽器開啟）。設定與監測資料存於 `%LOCALAPPDATA%\NetWatch`，要移除時結束監測後刪除該資料夾與 EXE 即可（另有一筆通知名稱登記在 `HKCU\Software\Classes\AppUserModelId\NetWatch.App`，可一併刪除）
 - 從原始碼編譯：安裝 Rust 與 Visual Studio C++ 建置工具，結束 NetWatch 後執行 `desktop\build.bat`，會在本資料夾產生 `NetWatch.exe`；旁邊有 `config.json` 時，設定與資料都放在本資料夾
