@@ -9,3 +9,4 @@ desktop/out/
 /NetWatch.dll
 /NetWatch.runtimeconfig.json
 *.log
+dist/

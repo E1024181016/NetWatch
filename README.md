@@ -2,14 +2,16 @@
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：1.2.1，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：1.3.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
+- 直接使用：到 [Releases](https://github.com/E1024181016/NetWatch/releases) 下載 `NetWatch-版本.exe`，雙擊即可，不需安裝 .NET 或 Node.js（Windows 10／11 64 位元）。設定與監測資料存於 `%LOCALAPPDATA%\NetWatch`，要移除時結束監測後刪除該資料夾與 EXE 即可
 - 從原始碼安裝：先安裝 Node.js 24 以上與 .NET 8 SDK，再執行 `desktop\build.bat` 產生 `NetWatch.exe`
-- 桌面應用：雙擊 `NetWatch.exe`。需要 .NET 8 桌面執行階段與 Microsoft Edge；若有 `runtime\node.exe` 會優先使用，否則使用系統安裝的 Node.js
+- 自行編譯的資料夾版：雙擊 `NetWatch.exe`。需要 .NET 8 桌面執行階段與 Microsoft Edge；若有 `runtime\node.exe` 會優先使用，否則使用系統安裝的 Node.js
 - 關閉視窗後會留在系統匣繼續監測；要停止請在系統匣圖示按右鍵選「結束監測」
 - 狀態改變、海纜新增障礙或修復日期變更時，會跳出 Windows 通知
 - 瀏覽器模式：執行 `start.bat`（需安裝 Node.js 24 以上），再開啟 http://127.0.0.1:8787
 - 重新編譯桌面應用：`desktop\build.bat`（需 .NET 8 SDK，並先結束 NetWatch）
+- 打包單一 EXE：執行 `desktop\pack.ps1`，產生於 `dist\`
 - 畫面分為總覽、服務障礙、區域延遲、DNS、事件五頁；分頁上的數字是異常項目數，事件頁則是未讀數
 - 記錄檔：`data\netwatch.log`
 - 測試：`node --test`
@@ -42,7 +44,7 @@
 - `routeIntervalMin`：路由追蹤間隔（分鐘），0 為關閉
 - `blocking`：要檢查的共用平台與額外的 DNS
 - `services`：增減服務。`official` 可省略；`statuspage` 類型適用於提供 `/api/v2/summary.json` 的狀態頁
-- `webhookUrl`：建議寫在 `config.local.json`（不會進版本庫），例如 `{ "webhookUrl": "https://…" }`。填入 Discord 或 Slack 的 webhook，狀態改變、海纜新增障礙、修復日期變更時會通知
+- `webhookUrl`：建議寫在 `config.local.json`（不會進版本庫；單一 EXE 版放在 `%LOCALAPPDATA%\NetWatch`，可從系統匣「開啟資料夾」進入），例如 `{ "webhookUrl": "https://…" }`。填入 Discord 或 Slack 的 webhook，狀態改變、海纜新增障礙、修復日期變更時會通知
 - `host`：預設只允許本機開啟。改為 `0.0.0.0` 後區網內任何人都能查看，本程式沒有登入機制
 
 資料存於 `data/netwatch.db`，量測保留 30 天。

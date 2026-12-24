@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -14,13 +15,41 @@ static class Program
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NetWatch.Show", out bool first);
         if (!first) { show.Set(); return; }
         ApplicationConfiguration.Initialize();
-        Application.Run(new Tray(show));
+        string root, home;
+        try { (root, home) = Files.Locate(); }
+        catch (Exception e) { MessageBox.Show($"無法準備程式檔案：{e.Message}", "NetWatch", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+        Application.Run(new Tray(show, root, home));
+    }
+}
+
+/// <summary>root 是程式檔，home 是設定與監測資料。資料夾版兩者相同；單一 EXE 版展開到 %LOCALAPPDATA%\NetWatch。</summary>
+static class Files
+{
+    public static (string Root, string Home) Locate()
+    {
+        string here = AppContext.BaseDirectory;
+        using var payload = typeof(Files).Assembly.GetManifestResourceStream("payload.zip");
+        if (payload is null) return (here, here);
+        string home = Environment.GetEnvironmentVariable("NETWATCH_HOME") is { Length: > 0 } h ? Path.GetFullPath(h)
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetWatch");
+        string apps = Path.Combine(home, "app"), root = Path.Combine(apps, $"{Application.ProductVersion}-{typeof(Files).Module.ModuleVersionId.ToString("N")[..8]}");
+        if (!Directory.Exists(root))
+        {
+            // 先展開到暫存名稱再改名，中途中斷也不會留下不完整的程式
+            string tmp = Path.Combine(apps, $"tmp-{Environment.ProcessId}");
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            Directory.CreateDirectory(tmp);
+            using (var zip = new ZipArchive(payload)) zip.ExtractToDirectory(tmp);
+            Directory.Move(tmp, root);
+        }
+        foreach (var old in Directory.GetDirectories(apps)) if (old != root) try { Directory.Delete(old, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return (root, home);
     }
 }
 
 sealed class Tray : ApplicationContext
 {
-    readonly string root = AppContext.BaseDirectory;
+    readonly string root, home;
     readonly string url;
     readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(4) };
     readonly NotifyIcon icon = new();
@@ -35,15 +64,20 @@ sealed class Tray : ApplicationContext
     int crashes;
     bool quitting, polling, toldBackground;
 
-    public Tray(EventWaitHandle show)
+    public Tray(EventWaitHandle show, string root, string home)
     {
+        (this.root, this.home) = (root, home);
         int port = 8787;
         try
         {
-            using var cfg = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "config.json")));
-            if (cfg.RootElement.TryGetProperty("port", out var p)) port = p.GetInt32();
+            foreach (var f in new[] { Path.Combine(root, "config.json"), Path.Combine(home, "config.local.json") })
+            {
+                if (f.EndsWith(".local.json") && !File.Exists(f)) continue;
+                using var cfg = JsonDocument.Parse(File.ReadAllText(f));
+                if (cfg.RootElement.TryGetProperty("port", out var p)) port = p.GetInt32();
+            }
         }
-        catch (Exception e) { Fail($"無法讀取 config.json：{e.Message}"); }
+        catch (Exception e) { Fail($"無法讀取設定檔：{e.Message}"); }
         url = $"http://127.0.0.1:{port}/";
         ui.CreateControl(); _ = ui.Handle;
 
@@ -52,6 +86,7 @@ sealed class Tray : ApplicationContext
         menu.Items.Add(status);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("開啟 NetWatch", null, (_, _) => OpenWindow());
+        menu.Items.Add("開啟資料夾", null, (_, _) => Process.Start(new ProcessStartInfo(this.home) { UseShellExecute = true })?.Dispose());
         menu.Items.Add("結束監測", null, (_, _) => Quit());
         icon.ContextMenuStrip = menu;
         icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) OpenWindow(); };
@@ -91,9 +126,9 @@ sealed class Tray : ApplicationContext
 
     void StartServer()
     {
-        Directory.CreateDirectory(Path.Combine(root, "data"));
+        Directory.CreateDirectory(Path.Combine(home, "data"));
         log?.Dispose();
-        log = new StreamWriter(new FileStream(Path.Combine(root, "data", "netwatch.log"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
+        log = new StreamWriter(new FileStream(Path.Combine(home, "data", "netwatch.log"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
         var writer = log;
         string bundled = Path.Combine(root, "runtime", "node.exe");
         var info = new ProcessStartInfo(File.Exists(bundled) ? bundled : "node.exe")
@@ -103,6 +138,7 @@ sealed class Tray : ApplicationContext
             StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
         };
         info.ArgumentList.Add("server.mjs");
+        info.Environment["NETWATCH_HOME"] = home;
         info.Environment["NETWATCH_PARENT"] = "1"; // 本程式結束時 stdin 關閉，服務會跟著結束，不留孤兒程序
         void Write(string? s, bool err) { if (s is null) return; if (err) lastError = s; try { lock (writer) writer.WriteLine(s); } catch (ObjectDisposedException) { } }
         try
@@ -121,7 +157,7 @@ sealed class Tray : ApplicationContext
     {
         if (quitting || p != server || !timer.Enabled) return;
         SetLevel("critical", "監測服務意外停止，正在重新啟動");
-        if (++crashes > 3) { Fail($"監測服務連續停止。\n{lastError}\n\n記錄檔：data\\netwatch.log"); return; }
+        if (++crashes > 3) { Fail($"監測服務連續停止。\n{lastError}\n\n記錄檔：{Path.Combine(home, "data", "netwatch.log")}"); return; }
         await Task.Delay(3000);
         if (!quitting) StartServer();
     }
@@ -170,7 +206,7 @@ sealed class Tray : ApplicationContext
             if (edge is null) { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return; }
             var info = new ProcessStartInfo(edge) { UseShellExecute = false };
             // 獨立設定檔：不碰使用者平常的 Edge 資料，也讓視窗有自己的程序可追蹤
-            string profile = Path.Combine(root, "data", "window");
+            string profile = Path.Combine(home, "data", "window");
             foreach (var a in new[] { $"--app={url}", $"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--disable-extensions", "--disable-sync", "--force-dark-mode" }) info.ArgumentList.Add(a);
             if (!Directory.Exists(profile)) info.ArgumentList.Add("--window-size=1500,1000");
             window = Process.Start(info);

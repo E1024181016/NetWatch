@@ -11,12 +11,12 @@ import * as V from './lib/services.mjs';
 import { createGate, steady } from './lib/gate.mjs';
 import * as B from './lib/blocking.mjs';
 
-const ROOT = import.meta.dirname;
+const ROOT = import.meta.dirname, HOME = process.env.NETWATCH_HOME || ROOT; // 單一 EXE 版的設定與資料不放在程式資料夾
 const cfg = JSON.parse(readFileSync(process.env.NETWATCH_CONFIG ?? join(ROOT, 'config.json'), 'utf8'));
 // 私人設定（例如 webhookUrl）放在不進版本庫的 config.local.json，會覆蓋同名項目
-if (!process.env.NETWATCH_CONFIG && existsSync(join(ROOT, 'config.local.json'))) Object.assign(cfg, JSON.parse(readFileSync(join(ROOT, 'config.local.json'), 'utf8')));
+if (!process.env.NETWATCH_CONFIG && existsSync(join(HOME, 'config.local.json'))) Object.assign(cfg, JSON.parse(readFileSync(join(HOME, 'config.local.json'), 'utf8')));
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
-const db = openDb(process.env.NETWATCH_DB ?? join(ROOT, 'data', 'netwatch.db'));
+const db = openDb(process.env.NETWATCH_DB ?? join(HOME, 'data', 'netwatch.db'));
 const targets = cfg.regions.flatMap(r => r.targets.map(t => ({ ...t, region: r.id })));
 const log = (...a) => console.log(new Date().toLocaleString('zh-TW', { hour12: false }), ...a);
 
