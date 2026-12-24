@@ -24,7 +24,7 @@ function geo(line) {
   return { line, levels, c, far, sin: far >= Math.SQRT2 ? 1 : far * Math.sqrt(1 - far * far / 4) };
 }
 let PX = new Float64Array(8192), PY = new Float64Array(8192), PZ = new Float64Array(8192);
-const C = { land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', ink: '#e4f4fb', bg: '#050d16' };
+const C = { land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', glow: '#4cc9ff', ink: '#e4f4fb', bg: '#050d16' };
 const LEVEL = { ok: '#35d07f', partial: '#fbb315', degraded: '#f18a59', down: '#ff5558', learning: '#8aa3b3' };
 
 export const VIEWS = { tw: [121, 24.4, 6.2], asia: [122, 17, 1.02], globe: [150, 18, .46] };
@@ -79,24 +79,29 @@ export class Globe {
   }
   setMotion(on) { this.still.matches = !on; this.dirty = true; }
   /**
-   * 以拱起的大圓弧畫出路徑。routes：[[{name, at, icons}]]，同名地點合併；
-   * cables：可能經過的海纜代號，會保持明亮，其餘變暗。
+   * 以拱起的大圓弧畫出路徑。routes：[[{name, at, icons, dash, skip}]]，同名地點合併；
+   * dash 表示到這一點是推估，skip 表示這一段改由海纜區段表示。
+   * segs：[{id, path, cut}]，可能經過的海纜區段；其他海纜變暗。
    */
-  setRoutes(routes, fly, cables) {
+  setRoutes(routes, fly, segs = []) {
     routes = routes?.filter(r => r.length) ?? [];
-    const key = routes.length ? JSON.stringify([routes, cables]) : null; if (key === this.routeKey && !fly) return;
+    const key = routes.length ? JSON.stringify([routes, segs.map(s => [s.id, s.cut, s.path.at(-1)])]) : null; if (key === this.routeKey && !fly) return;
     this.routeKey = key; this.route = null; this.dirty = true; if (!key) return;
     const stops = new Map(), lines = new Map();
     for (const pts of routes) {
-      const V = pts.map(p => vec(p.at)), line = [];
+      const V = pts.map(p => vec(p.at)); let line = [], name = '';
+      const flush = dash => { if (line.length) lines.set(name + !!dash, { line, dash: !!dash }); line = []; name = ''; };
       pts.forEach((p, i) => { const s = stops.get(p.name) ?? { name: p.name, v: V[i], icons: [] }; for (const k of p.icons ?? []) if (!s.icons.includes(k)) s.icons.push(k); stops.set(p.name, s); });
       for (let i = 1; i < V.length; i++) {
+        if (i > 1 && !!pts[i].dash !== !!pts[i - 1].dash) flush(pts[i - 1].dash);
+        if (pts[i].skip) { flush(pts[i].dash); continue; }
         const a = V[i - 1], b = V[i], w = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))), n = Math.max(2, Math.ceil(w / D / 1.5));
-        for (let k = i > 1 ? 1 : 0; k <= n; k++) { const q = k / n, s = Math.sin(w) || 1, f = Math.sin((1 - q) * w) / s, h = Math.sin(q * w) / s, up = 1 + Math.min(.16, w * .16) * Math.sin(Math.PI * q); line.push(a.map((x, d) => (x * f + b[d] * h) * up)); }
+        name += `${pts[i - 1].name}>${pts[i].name}|`;
+        for (let k = line.length ? 1 : 0; k <= n; k++) { const q = k / n, s = Math.sin(w) || 1, f = Math.sin((1 - q) * w) / s, h = Math.sin(q * w) / s, up = 1 + Math.min(.16, w * .16) * Math.sin(Math.PI * q); line.push(a.map((x, d) => (x * f + b[d] * h) * up)); }
       }
-      if (line.length) lines.set(pts.map(p => p.name).join('>'), line);
+      flush(pts.at(-1).dash);
     }
-    this.route = { lines: [...lines.values()], stops: [...stops.values()], cables: new Set(cables ?? []) };
+    this.route = { lines: [...lines.values()], stops: [...stops.values()], segs: segs.map(s => ({ ...s, g: geo(s.path.map(vec)) })) };
     const V = this.route.stops.map(s => s.v);
     if (!fly) return;
     const c = V.reduce((s, v) => s.map((x, d) => x + v[d]), [0, 0, 0]), m = Math.hypot(...c) || 1;
@@ -193,7 +198,7 @@ export class Globe {
       const s = this.status[c.id] ?? 'ok';
       g.beginPath(); for (const l of c.v) this.path(g, l);
       g.strokeStyle = C[s]; g.setLineDash(s === 'plan' ? [4, 5] : []);
-      const dim = this.focus ? (c.id === this.focus ? 1 : .13) : !this.route ? 1 : !this.route.cables.has(c.id) ? .13 : s === 'cut' ? .6 : 1;
+      const dim = this.focus ? (c.id === this.focus ? 1 : .13) : this.route ? .13 : 1;
       if (s !== 'plan') { g.globalAlpha = .16 * dim; g.lineWidth = 7; g.stroke(); }
       g.globalAlpha = (s === 'plan' ? .7 : .95) * dim; g.lineWidth = s === 'ok' ? 1.4 : s === 'plan' ? 1 : 2.2; g.stroke();
       g.globalAlpha = 1;
@@ -279,7 +284,7 @@ export class Globe {
       const speed = Math.min(9, 5 / this.z), gap = Math.max(1.6, 16 / this.z);
       const halo = new Path2D(), core = new Path2D(), W = this.w, H = this.h; // 合併成兩次填色
       for (const f of this.flow) {
-        if ((this.status[f.c.id] ?? 'ok') !== 'ok' || (this.focus ? f.c.id !== this.focus : this.route && !this.route.cables.has(f.c.id))) continue;
+        if ((this.status[f.c.id] ?? 'ok') !== 'ok' || (this.focus ? f.c.id !== this.focus : this.route)) continue;
         for (let d = (t / 1000 * speed + f.seed * gap) % gap; d < f.total; d += gap) {
           let lo = 0, hi = f.len.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; f.len[m] <= d ? lo = m : hi = m; }
           const k = (d - f.len[lo]) / (f.len[hi] - f.len[lo] || 1), a = f.line[lo], b = f.line[hi], p = this.pr([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
@@ -298,11 +303,19 @@ export class Globe {
   }
   drawRoute(g, t, still) {
     // 拱起的弧可能超出球緣，仍在畫面上可見
-    this.route.lines.forEach((line, i) => {
+    // 可能的海纜區段：虛線往目的地方向流動
+    const one = this.route.segs.length === 1;
+    for (const s of this.route.segs) {
+      g.beginPath(); this.path(g, s.g); g.lineJoin = 'round'; g.strokeStyle = s.cut ? C.cut : one ? C.glow : C.ok;
+      g.globalAlpha = s.cut ? .12 : .22; g.lineWidth = one ? 9 : 6; g.stroke();
+      g.setLineDash([10, 6]); g.lineDashOffset = still ? 0 : -t / 45; g.globalAlpha = s.cut && !one ? .55 : 1; g.lineWidth = one ? 3 : 2; g.stroke();
+      g.setLineDash([]); g.globalAlpha = 1;
+    }
+    this.route.lines.forEach(({ line, dash }, i) => {
       const P = line.map(v => { const p = this.pr(v); return p[2] > 0 || Math.hypot(p[0] - this.w / 2, p[1] - this.h / 2) > this.R ? p : null; });
       g.beginPath(); let pen = false; for (const p of P) { if (!p) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; }
-      g.lineJoin = g.lineCap = 'round'; g.strokeStyle = '#c48cff'; g.globalAlpha = .25; g.lineWidth = 8; g.stroke(); g.globalAlpha = 1; g.lineWidth = 2.4; g.stroke();
-      if (!still) { const n = P.length, head = Math.floor((t / 45 + i * 9) % (n + 14)); for (let k = 0; k < 14; k++) { const p = P[head - k]; if (p) { g.globalAlpha = 1 - k / 14; g.fillStyle = '#fff'; g.beginPath(); g.arc(p[0], p[1], 3.4 - k * .2, 0, 7); g.fill(); } } g.globalAlpha = 1; }
+      g.lineJoin = g.lineCap = 'round'; g.strokeStyle = '#c48cff'; g.globalAlpha = dash ? .12 : .25; g.lineWidth = 8; g.stroke(); g.globalAlpha = 1; g.lineWidth = 2.4; if (dash) g.setLineDash([3, 8]); g.stroke(); g.setLineDash([]);
+      if (!still && !dash) { const n = P.length, head = Math.floor((t / 45 + i * 9) % (n + 14)); for (let k = 0; k < 14; k++) { const p = P[head - k]; if (p) { g.globalAlpha = 1 - k / 14; g.fillStyle = '#fff'; g.beginPath(); g.arc(p[0], p[1], 3.4 - k * .2, 0, 7); g.fill(); } } g.globalAlpha = 1; }
     });
     g.lineCap = 'butt';
     for (const s of this.route.stops) { const p = this.pr(s.v); if (p[2] > 0) { g.fillStyle = C.bg; g.strokeStyle = '#c48cff'; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], 4.5, 0, 7); g.fill(); g.stroke(); } }

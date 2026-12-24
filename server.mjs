@@ -300,7 +300,7 @@ function repeat(fn, sec) {
 
 // ---------- HTTP ----------
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const FILES = new Set(['index.html', 'app.js', 'globe.js', 'style.css', 'land.json', 'icon.svg', ...[...ICONS].map(i => `icons/${i}.png`)]);
+const FILES = new Set(['index.html', 'app.js', 'globe.js', 'cablepath.js', 'style.css', 'land.json', 'icon.svg', ...[...ICONS].map(i => `icons/${i}.png`)]);
 let tracing = false;
 const loopback = ['127.0.0.1', 'localhost', '::1'].includes(cfg.host);
 
@@ -332,7 +332,7 @@ const server = http.createServer(async (req, res) => {
       const since = Date.now() - h * 3600e3;
       return json(200, { since, bucket, series: Object.fromEntries(targets.map(t => [t.id, db.history(t.id, since, bucket)])) });
     }
-    if (url.pathname === '/api/map') return json(200, mem.sources.cables?.data ?? { cables: [], landings: [] });
+    if (url.pathname === '/api/map') { const d = mem.sources.cables?.data ?? { cables: [], landings: [] }; return json(200, { ...d, landings: d.landings.map(l => ({ ...l, region: S.landingRegion(l) })) }); }
     if (url.pathname === '/api/dnscheck' && req.method === 'POST') {
       const d = B.cleanDomain(url.searchParams.get('domain'));
       if (!d) return json(400, { error: '請輸入正確的網域，例如 example.com' });

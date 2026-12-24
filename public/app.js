@@ -1,4 +1,5 @@
 import { Globe, VIEWS } from './globe.js';
+import { cableSegment } from './cablepath.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const ms = v => v == null ? '無回應' : v < 10 ? `${v.toFixed(1)} ms` : `${Math.round(v)} ms`;
@@ -29,7 +30,7 @@ async function loadState() {
     return;
   }
   const v = state.verdict ?? { level: 'learning', title: '啟動中', detail: '' };
-  $('#verdict').innerHTML = `${icon(v.level)}<h1>${esc(v.title)}</h1><p>${esc(v.detail)}</p>`;
+  $('#verdict').innerHTML = `${icon(v.level)}<h1>${esc(v.title)}</h1><p title="${esc(v.detail)}">${esc(v.detail)}</p>`;
   document.documentElement.dataset.level = v.level;
   document.title = `${v.level === 'good' || v.level === 'learning' ? '' : '⚠ '}${v.title}｜NetWatch`;
   $('#ver').textContent = `v${state.version}`;
@@ -61,8 +62,11 @@ const bits = v => v >= 1e12 ? `${(v / 1e12).toFixed(2)} Tbps` : `${Math.round(v 
 function renderTraffic() {
   const { tpix: x, tpixError, pc } = state.traffic, r = pc?.rate, old = x?.at && Date.now() - x.at > 30 * 60e3;
   const top = Math.max(1, ...(pc?.recent ?? []).flat()), line = k => pc.recent.map((v, i) => `${(60 - pc.recent.length + i) * 2},${(27 - v[k] / top * 25).toFixed(1)}`).join(' ');
-  $('#traffic').innerHTML = `<div class="tf"><div><strong>這台電腦正在傳輸</strong><span class="big">${r ? `↓ ${size(r.rx)}/秒　↑ ${size(r.tx)}/秒` : pc ? '量測中' : '讀取不到網路介面'}</span><span class="muted">${pc ? `今天${new Date(pc.from).getHours() || new Date(pc.from).getMinutes() > 1 ? `（${new Date(pc.from).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })} 起）` : ''}下載 ${size(pc.rx)}，上傳 ${size(pc.tx)}；含區域網路與遠端桌面` : ''}</span></div>${pc?.recent.length > 1 ? `<svg viewBox="0 0 120 28" preserveAspectRatio="none" role="img" aria-label="最近十分鐘的下載與上傳"><polyline class="l l0" points="${line(0)}"/><polyline class="l l1" points="${line(1)}"/></svg>` : ''}</div>
-    <div class="tf"><div><strong>台灣 TPIX 交換中心</strong><span class="big">${x ? `${bits(x.now)}　約 ${size(x.now / 8)}/秒` : tpixError ? '更新失敗' : '讀取中'}</span><span class="muted">${x ? `${old ? `資料停在 ${when(x.at)}` : `${when(x.at)} 更新`}；24 小時平均 ${bits(x.avg)}，最高 ${bits(x.max)}。業者在台灣交換的量，不是海纜流量。<a href="${esc(x.page)}" target="_blank" rel="noopener">來源</a>` : esc(tpixError ?? '')}</span></div></div>`;
+  const start = pc && new Date(pc.from), since = start && (start.getHours() || start.getMinutes() > 1) ? `（${start.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })} 起）` : '';
+  const row = (name, big, note, extra = '') => `<div class="tf"><strong>${name}</strong><span class="big">${big}</span><span class="muted" title="${esc(note)}">${esc(note)}</span>${extra}</div>`;
+  $('#traffic').innerHTML = row('這台電腦', r ? `↓ ${size(r.rx)}/秒　↑ ${size(r.tx)}/秒` : pc ? '量測中' : '讀取不到網路介面', pc ? `今天${since}下載 ${size(pc.rx)}，上傳 ${size(pc.tx)}；含區域網路與遠端桌面` : '',
+      pc?.recent.length > 1 ? `<svg viewBox="0 0 120 28" preserveAspectRatio="none" role="img" aria-label="最近十分鐘的下載與上傳"><polyline class="l l0" points="${line(0)}"/><polyline class="l l1" points="${line(1)}"/></svg>` : '')
+    + row('台灣 TPIX 交換量', x ? `${bits(x.now)}　約 ${size(x.now / 8)}/秒` : tpixError ? '更新失敗' : '讀取中', x ? `不是海纜流量；24 小時平均 ${bits(x.avg)}，最高 ${bits(x.max)}；${old ? '資料停在' : '更新於'} ${when(x.at)}` : tpixError ?? '', x ? `<a href="${esc(x.page)}" target="_blank" rel="noopener">來源</a>` : '');
 }
 const capText = c => c?.cap ? `${c.cap.tbps} Tbps${c.cap.more ? ' 以上' : ''}` : null;
 const capLine = c => `${c?.length ? `全長 ${esc(c.length.replace('km', '公里'))}，` : ''}${c?.cap ? `設計容量 ${capText(c)}（最多約每秒 ${size(c.cap.tbps / 8 * 1e12)}${c.cap.old ? '，早期數字，可能已擴充' : ''}）` : '設計容量未查到'}`;
@@ -132,16 +136,18 @@ const segHtml = segs => segs.map(s => `<span class="org">${logo({ icon: s.icon, 
 const cableName = id => { const c = state.cables.find(c => c.id === id); return c ? `${c.name}${c.cap ? `　${capText(c)}` : ''}` : id; };
 const CC = { jp: '日本', kr: '韓國', hk: '香港', cn: '中國', sg: '新加坡', us: '美國', au: '澳洲', eu: '歐洲', de: '德國', gb: '英國', fr: '法國', nl: '荷蘭' };
 /** 可能經過的海纜；只是推估，因此固定附上依據 */
-function cableHtml(c, open) {
+function cableHtml(c, open, city) {
   if (!c) return '';
   if (c.via === 'tw') return '<span class="cb">在台灣境內回應，不需要經過國際海纜</span>';
   if (!c.via) return '<span class="cb">沒有看到境外節點，無法推估海纜</span>';
   const to = CC[c.via] ?? c.via.toUpperCase();
   if (!c.ok.length && !c.cut.length) return `<span class="cb">台灣沒有直達${to}的海纜，無法推估</span>`;
   if (!open) return `<span class="cb">出境到${to}，可能走 ${c.ok.length} 條海纜${c.cut.length ? `，另有 ${c.cut.length} 條斷纜中` : ''}</span>`;
-  return `<span class="cb"><strong>可能的海纜（台灣到${to}）</strong><br>${c.ok.map(id => `<span class="chip">${esc(cableName(id))}</span>`).join('') || '沒有未斷纜的直達系統'}${c.cut.length ? `<br><strong>斷纜中，可能性低</strong><br>${c.cut.map(id => `<span class="chip down">${esc(cableName(id))}</span>`).join('')}` : ''}<br><span class="muted">${c.basis === 'trace' ? '依路由看到的第一個境外地點推估' : c.basis === 'site' ? '依 DNS 回報的機房位置推估' : '路由沒有看到境外節點，以目的地推估'}，無法確認實際走哪一條。</span></span>`;
+  const chip = (id, x = '') => city ? `<button class="chip${x}" data-seg="${id}" aria-pressed="${pickedSeg === id}">${esc(cableName(id))}</button>` : `<span class="chip${x}">${esc(cableName(id))}</span>`;
+  const sg = city && pickedSeg && segment(pickedSeg, c.via, city);
+  return `<span class="cb"><strong>可能的海纜（台灣到${to}）</strong>${city ? '<span class="muted">　點選可單獨顯示</span>' : ''}<br>${c.ok.map(id => chip(id)).join('') || '沒有未斷纜的直達系統'}${c.cut.length ? `<br><strong>斷纜中，可能性低</strong><br>${c.cut.map(id => chip(id, ' down')).join('')}` : ''}${sg ? `<br><strong>${esc(state.cables.find(q => q.id === pickedSeg)?.name)}</strong>：台灣到${to}這段約 ${sg.km.toLocaleString()} 公里，光在海纜中來回至少 ${Math.round(sg.km / 100)} ms` : ''}<br><span class="muted">${c.basis === 'trace' ? '依路由看到的第一個境外地點推估' : c.basis === 'site' ? '依 DNS 回報的機房位置推估' : '路由沒有看到境外節點，以目的地推估'}，無法確認實際走哪一條。</span></span>`;
 }
-let picked = null, pickedDns = null, side = 'faults', svcSel = null, svcRes = null, svcErr = null, svcReq = 0, pickedCable = null, dnsRes = null, dnsErr = null, dnsReq = 0;
+let picked = null, pickedSeg = null, pickedDns = null, side = 'faults', svcSel = null, svcRes = null, svcErr = null, svcReq = 0, pickedCable = null, dnsRes = null, dnsErr = null, dnsReq = 0;
 const DAY = 864e5;
 function renderRoutes() {
   const box = $('#routes'), focus = document.activeElement?.dataset?.route, top = box.scrollTop, rs = state.routes ?? {};
@@ -152,7 +158,7 @@ function renderRoutes() {
       const x = rs[t.id], c = x.changes[0], abroad = x.segments.some(s => s.places.some(p => p.cc !== 'tw'));
       return `<button class="route" data-route="${t.id}" aria-pressed="${picked === t.id}"><span class="row"><strong class="wl">${logo(t)}${esc(t.name)}</strong><span class="muted">${x.pending ? '疑似改道，複查中' : x.multi ? '多重路徑' : c && Date.now() - c.at < DAY ? `${when(c.at)} 改道` : ''}</span></span>
         <span class="segs" style="display:block">${segHtml(x.segments)}${abroad || x.segments.length > 1 ? '' : '<i>→</i><span class="muted">之後的節點不回應</span>'}</span>
-        ${c && Date.now() - c.at < 7 * DAY ? `<span class="chg" style="display:block">原本 ${esc(c.from)}<br>現在 ${esc(c.to)}</span>` : ''}${cableHtml(x.cables, picked === t.id)}</button>`;
+        ${c && Date.now() - c.at < 7 * DAY ? `<span class="chg" style="display:block">原本 ${esc(c.from)}<br>現在 ${esc(c.to)}</span>` : ''}${picked === t.id ? '' : cableHtml(x.cables)}</button>${picked === t.id ? `<div class="detail">${cableHtml(x.cables, true, legTo(x, t, r).at)}</div>` : ''}`;
     }).join('')}` : '';
   }).join('')}`;
   box.scrollTop = top; if (focus) box.querySelector(`[data-route="${focus}"]`)?.focus();
@@ -166,13 +172,36 @@ function drawRoute(fly) {
   if (side === 'dnsmap') return drawDns(fly);
   const x = side === 'routes' && picked && state.routes?.[picked];
   if (!x) return globe.setRoutes(null);
-  const r = state.regions.find(q => q.targets.some(t => t.id === picked)), pts = [{ name: '台灣', at: NODE_AT.tw }];
-  for (const p of x.segments.flatMap(s => s.places)) if (p.at && p.name !== pts.at(-1).name) pts.push(p);
-  // 端點與最後一個已知城市相距很近時，不重複標示
-  const e = NODE_AT[r.id], l = pts.at(-1).at; if (e && Math.hypot(e[0] - l[0], e[1] - l[1]) > 6) pts.push({ name: r.name, at: e });
-  const own = r.targets.find(t => t.id === picked); if (own.icon) pts[pts.length - 1] = { ...pts.at(-1), icons: [own.icon] };
-  globe.setRoutes([pts], fly, [...x.cables.ok, ...x.cables.cut]);
+  const r = state.regions.find(q => q.targets.some(t => t.id === picked)), own = r.targets.find(t => t.id === picked), dest = cityOf(own, r), pts = [{ name: '台灣', at: NODE_AT.tw }];
+  for (const p of x.segments.flatMap(s => s.places)) if (p.at && p.cc !== 'tw' && p.name !== pts.at(-1).name) pts.push({ name: p.name, at: p.at });
+  // 沒有量到端點所在城市時，最後一段是推估
+  const l = pts.at(-1).at; if (pts.length === 1 || Math.hypot(dest.at[0] - l[0], dest.at[1] - l[1]) > 2) pts.push({ ...dest, dash: true });
+  if (own.icon) pts[pts.length - 1] = { ...pts.at(-1), icons: [own.icon] };
+  const leg = legTo(x, own, r), cutIds = new Set(x.cables.cut);
+  const segs = [...x.cables.ok, ...x.cables.cut].filter(id => !pickedSeg || id === pickedSeg).map(id => ({ id, cut: cutIds.has(id), path: segment(id, x.cables.via, leg.at)?.path })).filter(s => s.path);
+  if (segs.length) pts[1] = { ...pts[1], skip: true };
+  globe.setRoutes([pts], fly, segs);
 }
+const CITY_AT = { 東京: [139.7, 35.7], 首爾: [127, 37.5], 香港: [114.2, 22.3], 上海: [121.5, 31.2], 深圳: [114.1, 22.6], 新加坡: [103.8, 1.35], 奧勒岡: [-119.7, 45.8], 洛杉磯: [-118.2, 34], 雪梨: [151.2, -33.9], 法蘭克福: [8.7, 50.1] };
+/** 端點名稱結尾是城市，例如「AWS 東京」；認不出來時用區域代表位置 */
+const cityOf = (t, r) => { const c = Object.keys(CITY_AT).find(k => t.name.endsWith(k)); return c ? { name: c, at: CITY_AT[c] } : { name: r.name, at: NODE_AT[r.id] }; };
+/** 離開台灣後的第一站：優先用量到的地點 */
+function legTo(x, t, r) { const p = x.segments.flatMap(s => s.places).find(p => p.cc && p.cc !== 'tw'); return p?.at ? p : cityOf(t, r); }
+const segCache = new Map();
+function segment(id, region, city) {
+  const c = map?.cables.find(q => q.id === id); if (!c || !region) return null;
+  const k = `${id}|${region}|${city}`; if (!segCache.has(k)) segCache.set(k, cableSegment(c, map.landings, region, city));
+  return segCache.get(k);
+}
+$('#routes').addEventListener('click', e => {
+  const g = e.target.closest('[data-seg]');
+  if (g) { pickedSeg = pickedSeg === g.dataset.seg ? null : g.dataset.seg; renderRoutes(); return drawRoute(true); }
+  const b = e.target.closest('[data-route]'); if (!b) return;
+  picked = picked === b.dataset.route ? null : b.dataset.route; pickedSeg = null;
+  renderRoutes();
+  if (picked) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
+  drawRoute(true);
+});
 // ---------- 服務路徑 ----------
 function openService(id, fresh) {
   const n = ++svcReq; svcSel = id; svcErr = null; if (svcRes?.id !== id || fresh) svcRes = null;
@@ -265,13 +294,6 @@ function openDns(id, fresh) {
     .then(() => { if (n === dnsReq) { renderDnsMap(); if (side === 'dnsmap') drawRoute(true); } });
 }
 $('#dnslist').addEventListener('click', e => { const b = e.target.closest('[data-dnsgo]'); if (b) openDns(b.dataset.dnsgo); });
-$('#routes').addEventListener('click', e => {
-  const b = e.target.closest('[data-route]'); if (!b) return;
-  picked = picked === b.dataset.route ? null : b.dataset.route;
-  renderRoutes();
-  if (picked) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
-  drawRoute(true);
-});
 $('#tabs').addEventListener('click', e => { if (e.target.dataset.p) setSide(e.target.dataset.p); });
 const bare = p => p === 'dnsmap' || p === 'svcpath';
 function setSide(p) {
@@ -399,7 +421,7 @@ async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
-    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion }); paintCables(); drawRoute(false);
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion }); paintCables(); renderRoutes(); drawRoute(false);
   } catch { setTimeout(loadMap, 5000); }
 }
 const cableFaults = id => (state?.faults?.faults ?? []).filter(f => f.mapId === id);
