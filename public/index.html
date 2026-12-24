@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NetWatch 海外連線監測</title>
+<meta name="theme-color" content="#040a12">
+<link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="top"><span><strong>NetWatch</strong> <small id="ver" class="muted"></small></span><span id="meta" class="muted"></span></div>
+  <div id="verdict" role="status" aria-live="polite"></div>
+  <nav id="nav" aria-label="分類">
+    <a href="#overview">總覽</a><a href="#services">服務障礙<b></b></a><a href="#latency">區域延遲<b></b></a><a href="#dns">DNS<b></b></a><a href="#events">事件<b></b></a>
+  </nav>
+</header>
+<main>
+  <div data-page="overview">
+    <div id="glance"></div>
+  <section class="mapsec">
+    <div class="panel">
+      <div class="head"><h2>台灣海纜</h2>
+        <div class="tools"><div class="seg"><button id="motion">動態效果</button></div><div class="seg" id="views"><button data-v="tw">台灣周邊</button><button data-v="asia" aria-pressed="true">亞太</button><button data-v="globe">全球</button></div></div>
+      </div>
+      <div id="map"><canvas role="img" aria-label="連接台灣的海底電纜地球儀，障礙清單見右側"></canvas><div id="zoom"><button data-z="1.4" aria-label="放大">+</button><button data-z="0.714" aria-label="縮小">−</button></div></div>
+      <div class="legend" id="maplegend">
+        <span><i class="ln ok"></i>無通報障礙</span><span><i class="ln partial"></i>有部分受損通報</span><span><i class="ln cut"></i>有斷纜通報</span><span><i class="ln plan"></i>規劃中</span><span><i class="x">✕</i>障礙約略位置</span>
+      </div>
+      <p class="note">拖曳可旋轉，Ctrl 加滾輪可縮放。路線為 TeleGeography 示意圖，並非實際鋪設位置；流動光點為視覺效果，不是實際流量。變色代表該系統有障礙通報，不代表全線中斷。障礙位置由官方公布的距離推估。</p>
+    </div>
+    <div class="panel side">
+      <div class="seg tabs" id="tabs"><button data-p="faults" aria-pressed="true">海纜障礙</button><button data-p="routes" aria-pressed="false">對外路由</button></div>
+      <div id="faults"></div><div id="routes" hidden></div>
+    </div>
+  </section>
+  </div>
+  <div data-page="services" hidden>
+  <section id="svcsec">
+    <div class="head"><h2 id="svchead">服務障礙</h2><span class="note" style="margin:0">橫條為過去 24 小時，每格 30 分鐘</span></div>
+    <div id="services"></div>
+  </section>
+  </div>
+  <div data-page="latency" hidden>
+  <section>
+    <div class="head"><h2>各區域延遲</h2>
+      <div class="seg" id="ranges"><button data-h="1">1 小時</button><button data-h="6" aria-pressed="true">6 小時</button><button data-h="24">24 小時</button><button data-h="168">7 天</button></div>
+    </div>
+    <div id="regions"></div>
+  </section>
+  </div>
+  <div data-page="dns" hidden>
+    <section class="two">
+      <div class="panel"><h2 id="blkhead">DNS 封鎖</h2><p class="note">檢查許多網站共用的平台有沒有整個被台灣的 DNS 封鎖，每 3 分鐘一次。</p><div id="platforms"></div></div>
+      <div class="panel" style="align-self:start"><h2>查詢網域有沒有被封鎖</h2>
+        <form id="blkform"><input id="blkq" aria-label="網域或網址" placeholder="example.com" autocomplete="off" spellcheck="false" maxlength="2000"><button>查詢</button></form>
+        <div id="blkout" aria-live="polite"><p class="note">會向國內外的公共 DNS 查詢這個網域並比對結果。</p></div>
+        <p class="sub">警政署停止解析清單</p><div id="blklist"></div>
+        <p class="sub">過去的誤封</p>
+        <div class="fault"><h3>AWS CloudFront，2026-12-23</h3>刑事局要求停止解析的清單包含 cloudfront.net。16:51 封鎖，18:25 解除，HiNet 實測到 19:27 左右才恢復。LINE Pay、SHOPLINE、公視新聞網等受影響。<br><a href="https://www.ithome.com.tw/news/181659" target="_blank" rel="noopener">iThome 報導</a></div>
+        <div class="fault"><h3>Azure App Service，2025 年 7 月</h3>刑事局文書轉檔疏失，誤封 azurewebsites.net，將近 2 小時。<br><a href="https://www.ithome.com.tw/news/181659" target="_blank" rel="noopener">iThome 報導</a></div>
+      </div>
+    </section>
+    <section class="two">
+      <div class="panel"><h2>DNS 解析器</h2><div id="dns" class="scroll"></div></div>
+      <div class="panel" style="align-self:start"><h2>外界看台灣網路</h2><p class="note">由國外觀測台灣對外的路由與網段存活數，大規模斷網時會明顯下降。</p><div id="ioda"></div></div>
+    </section>
+  </div>
+  <div data-page="events" hidden>
+    <section><div class="panel"><h2>事件紀錄</h2><div id="events"></div></div></section>
+  </div>
+  <footer id="sources" class="note"></footer>
+</main>
+<div id="tip" hidden></div>
+<dialog id="trace"><form method="dialog"><button aria-label="關閉">關閉</button></form><div id="tracebody"></div></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

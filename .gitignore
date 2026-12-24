@@ -1,0 +1,11 @@
+data/
+runtime/
+node_modules/
+config.local.json
+desktop/bin/
+desktop/obj/
+desktop/out/
+/NetWatch.exe
+/NetWatch.dll
+/NetWatch.runtimeconfig.json
+*.log

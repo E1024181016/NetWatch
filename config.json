@@ -1,0 +1,111 @@
+{
+  "host": "127.0.0.1",
+  "port": 8787,
+  "probeIntervalSec": 30,
+  "dnsIntervalSec": 60,
+  "routeIntervalMin": 15,
+  "retentionDays": 30,
+  "webhookUrl": "",
+  "regions": [
+    { "id": "tw", "name": "台灣境內", "domestic": true, "targets": [
+      { "id": "tw-hinet", "name": "中華電信", "host": "speed.hinet.net" },
+      { "id": "tw-twnic", "name": "TWNIC", "host": "www.twnic.tw" },
+      { "id": "tw-ntu", "name": "臺灣大學", "host": "www.ntu.edu.tw" } ] },
+    { "id": "jp", "name": "日本", "targets": [
+      { "id": "jp-aws", "name": "AWS 東京", "host": "ec2.ap-northeast-1.amazonaws.com" },
+      { "id": "jp-vultr", "name": "Vultr 東京", "host": "hnd-jp-ping.vultr.com" } ] },
+    { "id": "kr", "name": "韓國", "targets": [
+      { "id": "kr-aws", "name": "AWS 首爾", "host": "ec2.ap-northeast-2.amazonaws.com" },
+      { "id": "kr-vultr", "name": "Vultr 首爾", "host": "sel-kor-ping.vultr.com" } ] },
+    { "id": "hk", "name": "香港", "targets": [
+      { "id": "hk-aws", "name": "AWS 香港", "host": "ec2.ap-east-1.amazonaws.com" },
+      { "id": "hk-ali", "name": "阿里雲香港", "host": "oss-cn-hongkong.aliyuncs.com" } ] },
+    { "id": "cn", "name": "中國大陸", "targets": [
+      { "id": "cn-sha", "name": "阿里雲上海", "host": "oss-cn-shanghai.aliyuncs.com" },
+      { "id": "cn-szx", "name": "阿里雲深圳", "host": "oss-cn-shenzhen.aliyuncs.com" } ] },
+    { "id": "sg", "name": "新加坡", "targets": [
+      { "id": "sg-aws", "name": "AWS 新加坡", "host": "ec2.ap-southeast-1.amazonaws.com" },
+      { "id": "sg-vultr", "name": "Vultr 新加坡", "host": "sgp-ping.vultr.com" } ] },
+    { "id": "us", "name": "美國西岸", "targets": [
+      { "id": "us-aws", "name": "AWS 奧勒岡", "host": "ec2.us-west-2.amazonaws.com" },
+      { "id": "us-vultr", "name": "Vultr 洛杉磯", "host": "lax-ca-us-ping.vultr.com" } ] },
+    { "id": "au", "name": "澳洲", "targets": [
+      { "id": "au-aws", "name": "AWS 雪梨", "host": "ec2.ap-southeast-2.amazonaws.com" },
+      { "id": "au-vultr", "name": "Vultr 雪梨", "host": "syd-au-ping.vultr.com" } ] },
+    { "id": "eu", "name": "歐洲", "targets": [
+      { "id": "eu-aws", "name": "AWS 法蘭克福", "host": "ec2.eu-central-1.amazonaws.com" },
+      { "id": "eu-vultr", "name": "Vultr 法蘭克福", "host": "fra-de-ping.vultr.com" } ] }
+  ],
+  "dns": {
+    "domains": ["www.google.com", "www.youtube.com", "github.com", "www.cloudflare.com", "www.gov.tw"],
+    "resolvers": [
+      { "id": "hinet1", "name": "中華電信 HiNet", "ip": "168.95.1.1", "group": "tw" },
+      { "id": "hinet2", "name": "中華電信 HiNet 2", "ip": "168.95.192.1", "group": "tw" },
+      { "id": "quad101", "name": "TWNIC Quad101", "ip": "101.101.101.101", "group": "tw" },
+      { "id": "cloudflare", "name": "Cloudflare", "ip": "1.1.1.1", "group": "global" },
+      { "id": "google", "name": "Google", "ip": "8.8.8.8", "group": "global" },
+      { "id": "quad9", "name": "Quad9", "ip": "9.9.9.9", "group": "global" },
+      { "id": "opendns", "name": "OpenDNS", "ip": "208.67.222.222", "group": "global" }
+    ],
+    "authoritative": [
+      { "id": "root-a", "name": "根伺服器 A（Verisign）", "ip": "198.41.0.4", "zone": "com" },
+      { "id": "root-k", "name": "根伺服器 K（RIPE）", "ip": "193.0.14.129", "zone": "com" },
+      { "id": "root-m", "name": "根伺服器 M（WIDE）", "ip": "202.12.27.33", "zone": "com" },
+      { "id": "gtld-a", "name": ".com 頂級網域", "ip": "192.5.6.30", "zone": "google.com" },
+      { "id": "tw-tld", "name": ".tw 頂級網域", "host": "a.dns.tw", "zone": "gov.tw" }
+    ]
+  },
+  "blocking": {
+    "intervalSec": 180,
+    "extraResolvers": [{ "name": "台灣大哥大", "ip": "61.31.1.1", "group": "tw" }],
+    "platforms": [
+      {"name":"AWS CloudFront","domain":"cloudfront.net"},
+      {"name":"AWS S3","domain":"s3.amazonaws.com"},
+      {"name":"Azure App Service","domain":"azurewebsites.net"},
+      {"name":"Azure Front Door","domain":"azurefd.net"},
+      {"name":"Azure CDN","domain":"azureedge.net"},
+      {"name":"Cloudflare Pages","domain":"pages.dev"},
+      {"name":"Cloudflare Workers","domain":"workers.dev"},
+      {"name":"Google Firebase","domain":"web.app"},
+      {"name":"Google 靜態檔","domain":"gstatic.com"},
+      {"name":"Google Cloud Run","domain":"run.app"},
+      {"name":"Akamai","domain":"akamaized.net"},
+      {"name":"Fastly","domain":"fastly.net"},
+      {"name":"GitHub Pages","domain":"github.io"},
+      {"name":"Vercel","domain":"vercel.app"},
+      {"name":"Netlify","domain":"netlify.app"},
+      {"name":"Blogger","domain":"blogspot.com"}
+    ]
+  },
+  "serviceIntervalSec": 60,
+  "services": [
+    {"id":"facebook","name":"Facebook","group":"社群與通訊","host":"www.facebook.com","official":{"type":"meta","orgs":["meta","facebook-login","graph-api"],"url":"https://metastatus.com","scope":"商業平台"}},
+    {"id":"instagram","name":"Instagram","group":"社群與通訊","host":"www.instagram.com","official":{"type":"meta","orgs":["ig-messenger","ig-boost"],"url":"https://metastatus.com","scope":"商業平台"}},
+    {"id":"messenger","name":"Messenger","group":"社群與通訊","host":"www.messenger.com","official":{"type":"meta","orgs":["messenger"],"url":"https://metastatus.com","scope":"商業平台"}},
+    {"id":"threads","name":"Threads","group":"社群與通訊","host":"www.threads.com"},
+    {"id":"line","name":"LINE","group":"社群與通訊","host":"gd2.line.naver.jp","official":{"type":"statuspage","url":"https://api.line-status.info","scope":"LINE API"}},
+    {"id":"whatsapp","name":"WhatsApp","group":"社群與通訊","host":"web.whatsapp.com","official":{"type":"meta","orgs":["whatsapp-business-api"],"url":"https://metastatus.com","scope":"商業平台"}},
+    {"id":"discord","name":"Discord","group":"社群與通訊","host":"discord.com","official":{"type":"statuspage","url":"https://discordstatus.com"}},
+    {"id":"telegram","name":"Telegram","group":"社群與通訊","host":"telegram.org"},
+    {"id":"x","name":"X","group":"社群與通訊","host":"x.com"},
+    {"id":"reddit","name":"Reddit","group":"社群與通訊","host":"www.reddit.com","official":{"type":"statuspage","url":"https://www.redditstatus.com"}},
+    {"id":"youtube","name":"YouTube","group":"影音","host":"www.youtube.com"},
+    {"id":"netflix","name":"Netflix","group":"影音","host":"www.netflix.com"},
+    {"id":"twitch","name":"Twitch","group":"影音","host":"www.twitch.tv","official":{"type":"statuspage","url":"https://status.twitch.com"}},
+    {"id":"spotify","name":"Spotify","group":"影音","host":"open.spotify.com","official":{"type":"statuspage","url":"https://spotify.statuspage.io"}},
+    {"id":"tiktok","name":"TikTok","group":"影音","host":"www.tiktok.com"},
+    {"id":"steam","name":"Steam","group":"遊戲","host":"store.steampowered.com"},
+    {"id":"epic","name":"Epic Games","group":"遊戲","host":"store.epicgames.com","official":{"type":"statuspage","url":"https://status.epicgames.com"}},
+    {"id":"roblox","name":"Roblox","group":"遊戲","host":"www.roblox.com"},
+    {"id":"gamer","name":"巴哈姆特","group":"遊戲","host":"forum.gamer.com.tw"},
+    {"id":"google","name":"Google 搜尋","group":"工具與網站","host":"www.google.com"},
+    {"id":"gmail","name":"Gmail","group":"工具與網站","host":"mail.google.com","official":{"type":"google","product":"Gmail","url":"https://www.google.com/appsstatus/dashboard/"}},
+    {"id":"microsoft","name":"Microsoft 登入","group":"工具與網站","host":"login.microsoftonline.com"},
+    {"id":"github","name":"GitHub","group":"工具與網站","host":"github.com","official":{"type":"statuspage","url":"https://www.githubstatus.com"}},
+    {"id":"chatgpt","name":"ChatGPT","group":"工具與網站","host":"chatgpt.com","official":{"type":"statuspage","url":"https://status.openai.com"}},
+    {"id":"claude","name":"Claude","group":"工具與網站","host":"claude.ai","official":{"type":"statuspage","url":"https://status.claude.com"}},
+    {"id":"ptt","name":"PTT","group":"工具與網站","host":"www.ptt.cc"},
+    {"id":"dcard","name":"Dcard","group":"工具與網站","host":"www.dcard.tw"},
+    {"id":"shopee","name":"蝦皮","group":"工具與網站","host":"shopee.tw"}
+  ]
+}

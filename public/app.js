@@ -1,0 +1,274 @@
+import { Globe, VIEWS } from './globe.js';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const ms = v => v == null ? '無回應' : v < 10 ? `${v.toFixed(1)} ms` : `${Math.round(v)} ms`;
+const when = t => t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '從未';
+const LV = { good: ['✓', '正常'], warning: ['!', '注意'], serious: ['!', '異常'], critical: ['✕', '中斷'], learning: ['…', '建立基準中'] };
+const ST = { ok: ['good', '正常'], partial: ['warning', '單一端點異常'], degraded: ['serious', '品質下降'], down: ['critical', '無法連線'], learning: ['learning', '建立基準中'] };
+const icon = lv => `<span class="ic ${lv}" aria-hidden="true">${LV[lv][0]}</span>`;
+const badge = (st, label) => `<span class="st">${icon(ST[st][0])}${label ?? ST[st][1]}</span>`;
+const api = async (u, o) => { const r = await fetch(u, o), j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
+
+const NODE_AT = { tw: [121.5, 25], jp: [139.7, 35.7], kr: [127, 37.5], hk: [114.2, 22.3], cn: [121.4, 31.2], sg: [103.8, 1.3], us: [-119.5, 36], au: [151.2, -33.9], eu: [8.7, 50.1] };
+let state, hist, hours = 6, map, globe, painted;
+const tip = $('#tip');
+function showTip(e, html) {
+  tip.innerHTML = html; tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.max(4, Math.min(innerWidth - r.width - 8, e.clientX + 14)) + 'px';
+  tip.style.top = (e.clientY + r.height + 24 > innerHeight ? e.clientY - r.height - 12 : e.clientY + 14) + 'px';
+}
+const hideTip = () => { tip.hidden = true; };
+addEventListener('scroll', hideTip, { passive: true });
+
+// ---------- 狀態 ----------
+async function loadState() {
+  try { state = await api('/api/state'); } catch {
+    document.documentElement.dataset.level = 'critical';
+    $('#verdict').innerHTML = `${icon('critical')}<h1>無法連到 NetWatch 服務</h1><p>畫面上的資料已停止更新。請確認 NetWatch 仍在執行。</p>`;
+    return;
+  }
+  const v = state.verdict ?? { level: 'learning', title: '啟動中', detail: '' };
+  $('#verdict').innerHTML = `${icon(v.level)}<h1>${esc(v.title)}</h1><p>${esc(v.detail)}</p>`;
+  document.documentElement.dataset.level = v.level;
+  document.title = `${v.level === 'good' || v.level === 'learning' ? '' : '⚠ '}${v.title}｜NetWatch`;
+  $('#ver').textContent = `v${state.version}`;
+  $('#meta').textContent = `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
+  renderFaults(); renderRoutes(); renderServices(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderRegions(); paintCables();
+}
+
+const srcErr = k => state.sources[k].error ? `<p class="err">更新失敗：${esc(state.sources[k].error)}。${state.sources[k].ts ? `顯示 ${when(state.sources[k].ts)} 的資料。` : ''}</p>` : '';
+const localDay = () => new Date().toLocaleDateString('sv');
+function renderFaults() {
+  const f = state.faults, groups = new Map();
+  for (const x of f?.faults ?? []) { const k = x.code ?? x.name; groups.has(k) ? groups.get(k).push(x) : groups.set(k, [x]); }
+  const item = xs => {
+    const cut = xs.some(x => x.kind === 'cut');
+    return `<div class="fault"><div class="row"><h3>${esc(xs[0].name)} ${xs[0].code ? `<span class="muted">${esc(xs[0].code)}</span>` : ''}</h3><span class="st">${icon(cut ? 'critical' : 'warning')}${cut ? '斷纜' : '部分受損'}</span></div><ul>${xs.map(x =>
+      `<li>${esc(x.detail)}<br><span class="muted">${x.since} 起，${x.retiring ? `預計 ${x.eta ?? ""} 除役，不再修復` : x.eta ? `預計 ${x.eta} 修復${x.eta < localDay() ? '（已逾期）' : ''}` : esc(x.etaText)}${x.alt ? `；替代 ${esc(x.alt)}` : ''}${x.mapId ? '' : "；地圖無此路線"}</span></li>`).join('')}</ul></div>`;
+  };
+  const all = [...groups.values()], intl = all.filter(g => !g[0].domestic), dom = all.filter(g => g[0].domestic);
+  $('#faults').innerHTML = `<h2>${f ? `目前 ${all.length} 條海纜障礙中` : '海纜障礙'}</h2>
+    <p class="note">${f ? `<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部公告</a>，${f.updated ?? '日期不明'} 版` : '尚未取得官方資料'}</p>${srcErr('faults')}
+    ${intl.length ? `<p class="sub">國際海纜</p>${intl.map(item).join('')}` : ''}${dom.length ? `<p class="sub">國內離島海纜</p>${dom.map(item).join('')}` : ''}
+    ${f && !all.length ? '<p>官方清單目前沒有障礙。</p>' : ''}
+    <p class="sub">計畫性維修</p>${state.maintenance?.length ? state.maintenance.map(m => `<div class="fault"><h3>${esc(m.name)}</h3>${esc(m.detail)}<br><span class="muted">${esc(m.eta)}</span></div>`).join('') : `<p class="note">${state.maintenance ? '目前沒有公告。' : '尚未取得資料。'}</p>`}`;
+}
+
+// ---------- 分頁 ----------
+const PAGES = ['overview', 'services', 'latency', 'dns', 'events'];
+const page = () => { const p = location.hash.slice(1); return PAGES.includes(p) ? p : 'overview'; };
+function showPage() {
+  const p = page(); hideTip();
+  for (const el of document.querySelectorAll('[data-page]')) el.hidden = el.dataset.page !== p;
+  for (const a of document.querySelectorAll('#nav a')) a.hash === '#' + p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  scrollTo(0, 0); if (state) renderNav();
+}
+addEventListener('hashchange', showPage);
+const isBad = x => x.state === 'down' || x.state === 'degraded';
+function renderNav() {
+  const top = state.events[0]?.id ?? 0;
+  // 首次使用時，既有事件不算未讀
+  if (page() === 'events' || localStorage.getItem('seen') === null) localStorage.setItem('seen', top);
+  const seen = +localStorage.getItem('seen'), fresh = state.events.filter(e => e.id > seen).length;
+  const sv = state.services ?? [], n = { services: sv.filter(isBad), latency: state.regions.filter(isBad), dns: [...(state.blocking?.platforms ?? []).filter(isBad).map(p => ({ name: `${p.name} 遭封鎖`, state: 'down' })), ...state.dns.filter(isBad)] };
+  for (const a of document.querySelectorAll('#nav a')) { const k = a.hash.slice(1), b = a.querySelector('b'); if (!b) continue; const c = k === 'events' ? fresh : n[k].length; b.textContent = c > 0 ? c : ''; b.className = c > 0 ? (k === 'events' ? 'on new' : 'on') : ''; b.title = k === 'events' ? '則未讀' : '項異常'; }
+  const card = (k, name, all, bad, extra) => { const learn = all.length && all.every(x => x.state === 'learning'), worst = bad.some(x => x.state === 'down') ? 'critical' : 'serious'; return `<a href="#${k}">${icon(!all.length || learn ? 'learning' : bad.length ? worst : 'good')}<strong>${name}</strong><span>${bad.length ? `異常：${bad.map(x => esc(x.name)).join('、')}` : learn ? '建立基準中' : extra}</span></a>`; };
+  const e = state.events[0];
+  $('#glance').innerHTML = card('services', '服務障礙', sv, n.services, `${sv.length} 個服務沒有異常`) + card('latency', '區域延遲', state.regions, n.latency, `${state.regions.length} 個區域沒有整區異常`) + card('dns', 'DNS', state.dns, n.dns, `${state.dns.length} 台伺服器正常`)
+    + `<a href="#events">${icon(e?.level ?? 'good')}<strong>最近事件</strong><span title="${esc(e?.title)}">${e ? `${when(e.ts)} ${esc(e.title)}` : '尚無事件'}</span></a>`;
+}
+
+// ---------- 常用服務 ----------
+const strip = bins => `<svg viewBox="0 0 ${bins.length * 5} 7" preserveAspectRatio="none" aria-hidden="true">${bins.map((b, i) => `<rect class="${b == null ? 'bn' : b >= .5 ? 'b2' : b >= .1 ? 'b1' : 'b0'}" x="${i * 5}" width="4" height="7"/>`).join('')}</svg>`;
+function renderServices() {
+  const list = state.services ?? []; if (!list.length) { $('#services').innerHTML = '<p class="note">設定檔中沒有服務。</p>'; return; }
+  const bad = list.filter(s => ['down', 'degraded'].includes(s.state)), wait = list.every(s => s.state === 'learning'), focus = document.activeElement?.dataset?.svc;
+  $('#svchead').textContent = wait ? '服務障礙：首次量測中' : state.localFault ? '過半服務連不上，應是自己的網路問題' : bad.length ? `服務障礙：${bad.map(s => s.name).join('、')}` : `服務障礙：${list.length} 個常用服務都沒有異常`;
+  $('#services').innerHTML = [...new Set(list.map(s => s.group))].map(g => `<div class="panel sg"><h3>${esc(g)}</h3>${list.filter(s => s.group === g).map(s =>
+    `<button class="sv" data-svc="${s.id}">${icon(ST[s.state][0])}<span>${esc(s.name)}</span><span class="t">${s.state === 'ok' ? ms(s.probe.ms) : esc(s.label)}</span>${s.probe.reason ? `<span class="why">${esc(s.probe.reason)}</span>` : ''}${s.official?.items?.length ? `<span class="why">${esc(s.official.items[0])}</span>` : ''}${strip(s.bins)}</button>`).join('')}</div>`).join('');
+  if (focus) $(`[data-svc="${focus}"]`)?.focus({ preventScroll: true });
+}
+$('#services').addEventListener('click', e => {
+  const b = e.target.closest('[data-svc]'); if (!b) return;
+  const s = state.services.find(x => x.id === b.dataset.svc), l = s.last, max = l ? Math.max(1, l.dns ?? 0, l.tcp ?? 0, l.tls ?? 0, l.ttfb ?? 0) : 1, o = s.official;
+  const LV2 = { none: '沒有通報問題', minor: '局部問題', major: '重大障礙', unknown: '無法取得' };
+  $('#tracebody').innerHTML = `<h2>${esc(s.name)}</h2><p>${badge(s.state, esc(s.label))}</p><p class="sub">從這台電腦實測</p>${l ? `<p class="note">${esc(s.host)}，${when(l.at)}${l.status ? `，HTTP ${l.status}${l.status >= 400 && l.status < 500 ? '（拒絕自動程式，但伺服器有回應）' : ''}` : ''}</p>${l.err ? `<p class="err">${esc(l.err)}</p>` : ''}${[['DNS 解析', l.dns], ['建立連線', l.tcp], ['加密交握', l.tls], ['等待回應', l.ttfb]].map(([n, v]) => `<div class="stage"><span>${n}</span>${v == null ? '<span class="muted">未完成</span><span></span>' : `<i style="width:${v / max * 100}%"></i><span class="num">${ms(v)}</span>`}</div>`).join('')}` : '<p class="note">尚無資料。</p>'}
+    <p class="sub">官方公告</p>${s.officialUrl ? `<p>${o ? LV2[o.level] : '尚未取得'}${o?.error ? `（${esc(o.error)}）` : ''}${s.scope ? `<br><span class="muted">只涵蓋${esc(s.scope)}，不含一般使用者的 App</span>` : ''}</p>${o?.items?.length ? `<ul>${o.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}<p><a href="${esc(s.officialUrl)}" target="_blank" rel="noopener">開啟官方狀態頁</a></p>` : '<p class="note">這項服務沒有可自動讀取的官方狀態，只能靠實測判斷。</p>'}
+    <p class="note">實測只看首頁有沒有回應。若這裡正常但 App 不能用，可能是登入或傳訊息等內部功能的問題。</p>`;
+  $('#trace').showModal();
+});
+
+// ---------- 路由 ----------
+let picked = null;
+const DAY = 864e5;
+function renderRoutes() {
+  const box = $('#routes'), focus = document.activeElement?.dataset?.route, top = box.scrollTop, rs = state.routes ?? {};
+  const n = Object.keys(rs).length, total = state.regions.filter(r => !r.domestic).reduce((s, r) => s + r.targets.length, 0);
+  box.innerHTML = `<h2>到海外的實際路徑</h2><p class="note">${n < total ? `首次追蹤中，已完成 ${n}／${total}。` : ''}點選路徑可在地球儀上顯示。城市由路由器主機名稱推測，未回應的節點不會列出。</p>${state.regions.filter(r => !r.domestic).map(r => {
+    const items = r.targets.filter(t => rs[t.id]);
+    return items.length ? `<p class="sub">${esc(r.name)}</p>${items.map(t => {
+      const x = rs[t.id], c = x.changes[0], abroad = x.segments.some(s => s.places.some(p => p.cc !== 'tw'));
+      return `<button class="route" data-route="${t.id}" aria-pressed="${picked === t.id}"><span class="row"><strong>${esc(t.name)}</strong><span class="muted">${x.pending ? '疑似改道，複查中' : x.multi ? '多重路徑' : c && Date.now() - c.at < DAY ? `${when(c.at)} 改道` : ''}</span></span>
+        <span class="segs" style="display:block">${x.segments.map(s => `<b>${esc(s.org)}</b>${s.places.length ? ` ${s.places.map(p => esc(p.name)).join('、')}` : ''}`).join('<i>→</i>')}${abroad || x.segments.length > 1 ? '' : '<i>→</i><span class="muted">之後的節點不回應</span>'}</span>
+        ${c && Date.now() - c.at < 7 * DAY ? `<span class="chg" style="display:block">原本 ${esc(c.from)}<br>現在 ${esc(c.to)}</span>` : ''}</button>`;
+    }).join('')}` : '';
+  }).join('')}`;
+  box.scrollTop = top; if (focus) box.querySelector(`[data-route="${focus}"]`)?.focus();
+  drawRoute(false);
+}
+function drawRoute(fly) {
+  const x = picked && state.routes?.[picked]; if (!globe) return;
+  if (!x) return globe.setRoute(null);
+  const r = state.regions.find(q => q.targets.some(t => t.id === picked)), pts = [{ name: '台灣', at: NODE_AT.tw }];
+  for (const p of x.segments.flatMap(s => s.places)) if (p.at && p.name !== pts.at(-1).name) pts.push(p);
+  // 端點與最後一個已知城市相距很近時，不重複標示
+  const e = NODE_AT[r.id], l = pts.at(-1).at; if (e && Math.hypot(e[0] - l[0], e[1] - l[1]) > 6) pts.push({ name: r.name, at: e });
+  globe.setRoute(pts, fly);
+}
+$('#routes').addEventListener('click', e => {
+  const b = e.target.closest('[data-route]'); if (!b) return;
+  picked = picked === b.dataset.route ? null : b.dataset.route;
+  for (const x of $('#routes').querySelectorAll('[data-route]')) x.setAttribute('aria-pressed', x.dataset.route === picked);
+  if (picked) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
+  drawRoute(true);
+});
+$('#tabs').addEventListener('click', e => { const p = e.target.dataset.p; if (!p) return; press($('#tabs'), e.target); for (const id of ['faults', 'routes']) $('#' + id).hidden = id !== p; if (p === 'faults') { picked = null; renderRoutes(); } });
+
+function renderDns() {
+  const G = [['system', '本機設定'], ['tw', '台灣解析器'], ['global', '國際解析器'], ['auth', '根與頂級網域']];
+  $('#dns').innerHTML = `<table><thead><tr><th>伺服器</th><th>狀態</th><th class="num">回應</th><th class="num" title="查詢不存在快取中的隨機網域，反映解析器往外查詢的時間">未快取查詢</th></tr></thead>${G.map(([g, label]) => {
+    const rows = state.dns.filter(d => d.group === g);
+    return rows.length ? `<tbody><tr class="g"><th colspan="4">${label}</th></tr>${rows.map(d => `<tr><td>${esc(d.name)}${d.system && g !== 'system' ? '（本機使用中）' : ''}<br><code>${esc(d.ip ?? '無法解析')}</code></td><td>${badge(d.state)}${d.reason ? `<br><span class="muted">${esc(d.reason)}</span>` : ''}</td><td class="num">${d.state === 'learning' ? '' : ms(d.ms)}</td><td class="num">${g === 'auth' || d.state === 'learning' ? '' : ms(d.freshMs)}</td></tr>`).join('')}</tbody>` : '';
+  }).join('')}</table>`;
+}
+
+function renderBlocking() {
+  const b = state.blocking, bad = b.platforms.filter(p => p.state === 'down');
+  $('#blkhead').textContent = !b.at ? 'DNS 封鎖：首次檢查中' : bad.length ? `遭 DNS 封鎖：${bad.map(p => p.name).join('、')}` : 'DNS 封鎖：共用平台都沒有被封鎖';
+  $('#platforms').innerHTML = b.platforms.map(p => `<div class="pf">${icon(ST[p.state][0])}<strong>${esc(p.name)}</strong><span>${esc(p.domain)}${p.state === 'down' ? `<br>${p.by.length ? `${esc(p.by.join('、'))}封鎖中` : '封鎖似乎已解除，確認中'}，${when(p.since)} 起` : p.state === 'learning' ? '<br>DNS 沒有回應' : ''}</span></div>`).join('');
+  const l = b.list, ym = s => `${+s.slice(0, 3) + 1911} 年 ${+s.slice(3)} 月`;
+  $('#blklist').innerHTML = (b.listSrc.error ? `<p class="err">無法更新：${esc(b.listSrc.error)}</p>` : '') + (l ? `<p>${ym(l.first)}到 ${ym(l.last)}共 <strong>${l.total.toLocaleString()}</strong> 筆，最近一個月 ${l.lastCount.toLocaleString()} 筆。</p>${l.shared.length ? `<p class="err">清單中包含整個共用平台：${esc(l.shared.join('、'))}</p>` : ''}<p class="note">只包含涉詐網站，其他法源的封鎖不在內。取得於 ${when(b.listSrc.ts)}，<a href="https://data.gov.tw/dataset/176455" target="_blank" rel="noopener">政府資料開放平臺</a>。</p>` : '<p class="note">尚未取得清單。</p>');
+}
+const RES = { blocked: ['critical', '封鎖'], ok: ['good', '正常'], empty: ['learning', '沒有位址'], nx: ['learning', '不存在'], fail: ['learning', '沒有回應'] };
+$('#blkform').addEventListener('submit', async e => {
+  e.preventDefault(); const q = $('#blkq').value.trim(), btn = $('#blkform button'), out = $('#blkout'); if (!q) return;
+  btn.disabled = true; out.innerHTML = '<p class="note">查詢中</p>';
+  try {
+    const r = await fetch(`/api/dnscheck?domain=${encodeURIComponent(q)}`, { method: 'POST' }), d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    const lv = { blocked: 'critical', ok: 'good', differs: 'warning' }[d.state] ?? 'learning';
+    out.innerHTML = `<div class="pf" style="border:0">${icon(lv)}<strong>${esc(d.domain)}</strong><span>${esc(d.text)}</span></div>${d.listed ? `<p>警政署清單列有 ${esc(d.listed.domain)}（民國 ${+d.listed.ym.slice(0, 3)} 年 ${+d.listed.ym.slice(3)} 月，${esc(d.listed.kind)}）。${d.state === 'blocked' ? '' : '目前沒有偵測到封鎖，可能已經解除。'}</p>` : d.state === 'blocked' ? '<p class="note">不在警政署的涉詐清單中，可能是依其他法源封鎖，或清單尚未更新。</p>' : ''}<table><tbody>${d.rows.map(x => `<tr><td>${esc(x.name)}</td><td>${icon(RES[x.result][0])} ${RES[x.result][1]}</td><td><code>${esc(x.a.join(' '))}</code></td></tr>`).join('')}</tbody></table>`;
+  } catch (x) { out.innerHTML = `<p class="err">${esc(x.message)}</p>`; } finally { btn.disabled = false; }
+});
+
+function renderSide() {
+  $('#ioda').innerHTML = srcErr('ioda') + (state.ioda?.map(s => `<div class="sig"><span>${esc(s.name)}</span>${badge(s.state, s.state === 'ok' ? '正常' : s.state === 'learning' ? '無資料' : '低於平時')}<strong>${s.value?.toLocaleString() ?? '無'}</strong><span class="muted">${s.ratio ? `24 小時中位數的 ${(s.ratio * 100).toFixed(1)}%` : ''}</span><span class="note" style="margin:0">量測於 ${when(s.at)}</span></div>`).join('') ?? '<p class="note">尚未取得資料。</p>');
+  $('#events').innerHTML = state.events.map(e => `<div class="ev">${icon(e.level)}<div><time>${when(e.ts)}</time><br><strong>${esc(e.title)}</strong><br>${esc(e.detail)}</div></div>`).join('') || '<p class="note">尚無事件。狀態改變、海纜新增障礙或修復日期變更時會記錄在這裡。</p>';
+  $('#sources').innerHTML = `資料來源：<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>（${when(state.sources.faults.ts)}）、<a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">TeleGeography Submarine Cable Map</a>（CC BY-NC-SA）、<a href="https://ioda.inetintel.cc.gatech.edu/country/TW" target="_blank" rel="noopener">IODA</a>（${when(state.sources.ioda.ts)}）、Natural Earth。延遲與 DNS 由本機直接量測。`;
+}
+
+// ---------- 延遲圖 ----------
+function renderRegions() {
+  const cabs = state.cables.filter(c => !c.planned), bad = new Set((state.faults?.faults ?? []).filter(f => f.kind === 'cut' && !f.domestic).map(f => f.mapId));
+  const root = $('#regions');
+  for (const r of state.regions) {
+    let el = root.querySelector(`[data-r="${r.id}"]`);
+    if (!el) { el = document.createElement('div'); el.className = 'panel'; el.dataset.r = r.id; el.innerHTML = '<div class="h"></div><svg class="chart"></svg><div class="note"></div>'; root.append(el); wireChart(el, r.id); }
+    el.dataset.s = r.state;
+    const mine = cabs.filter(c => c.regions.includes(r.id)), out = mine.filter(c => bad.has(c.id));
+    const focus = document.activeElement?.dataset?.t;
+    el.querySelector('.h').innerHTML = `<div class="rh"><h3>${esc(r.name)}</h3>${badge(r.state)}</div><div class="keys">${r.targets.map((t, i) => `<button data-t="${t.id}" title="${esc(t.host)}，點選以追蹤路由"><i class="ln k${i + 1}"></i><span class="nm">${esc(t.name)}</span>${t.reason ? `<span>${esc(t.reason)}</span>` : ''}${t.loss ? `<span>丟包 ${Math.round(t.loss * 100)}%</span>` : ''}<b>${ms(t.rtt)}</b></button>`).join('')}</div>`;
+    if (focus) el.querySelector(`[data-t="${focus}"]`)?.focus();
+    el.querySelector('.note').textContent = r.domestic ? '用來區分本地問題與國際問題' : mine.length ? `直連海纜 ${mine.length} 條，${out.length ? `其中 ${out.length} 條斷纜` : '無斷纜通報'}` : '經由其他國家轉接';
+  }
+  drawCharts();
+}
+const W = 400, H = 130, L = 34, B = 18, T = 8;
+function geom(id) {
+  const reg = state.regions.find(r => r.id === id), ser = reg.targets.map(t => hist.series[t.id] ?? []);
+  const max = Math.max(10, ...ser.flat().map(p => p[1] ?? 0)), step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find(s => max * 1.08 / s <= 3.001) ?? 1000;
+  const top = Math.ceil(max * 1.08 / step) * step, t1 = Date.now();
+  return { reg, ser, step, top, x: t => L + (t - hist.since) / (t1 - hist.since) * (W - L - 6), y: v => H - B - v / top * (H - B - T), t1 };
+}
+function drawCharts() {
+  if (!hist || !state) return;
+  for (const el of document.querySelectorAll('[data-r]')) {
+    const g = geom(el.dataset.r), svg = el.querySelector('svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `${g.reg.name}延遲走勢`);
+    let s = '';
+    for (let v = 0; v <= g.top; v += g.step) s += `<line class="${v ? 'grid' : 'base'}" x1="${L}" x2="${W - 6}" y1="${g.y(v)}" y2="${g.y(v)}"/><text x="${L - 6}" y="${g.y(v) + 4}" text-anchor="end">${v}</text>`;
+    const f = t => new Date(t).toLocaleString('zh-TW', hours > 24 ? { month: 'numeric', day: 'numeric' } : { hour: '2-digit', minute: '2-digit', hour12: false });
+    s += `<text x="${L}" y="${H - 3}">${f(hist.since)}</text><text x="${W - 6}" y="${H - 3}" text-anchor="end">現在</text>`;
+    g.ser.forEach((ps, i) => {
+      let d = '', prev = null;
+      for (const [t, v] of ps) { if (v == null) { prev = null; continue; } d += `${prev != null && t - prev <= hist.bucket * 3 ? 'L' : 'M'}${g.x(Math.max(t, hist.since)).toFixed(1)} ${g.y(v).toFixed(1)}`; if (prev == null) d += 'h.1'; prev = t; }
+      s += `<path class="l l${i}" d="${d}"/>`;
+    });
+    const loss = new Map(); g.ser.flat().forEach(p => { if (p[2] >= .2) loss.set(p[0], 1); });
+    for (const t of loss.keys()) s += `<rect class="lossm" x="${g.x(Math.max(t, hist.since)) - 1}" y="${H - B - 5}" width="2.5" height="5"/>`;
+    svg.innerHTML = s + '<line class="cross" hidden></line>';
+    svg.querySelector('.cross').style.display = 'none';
+  }
+}
+function wireChart(el, id) {
+  const svg = el.querySelector('svg');
+  svg.addEventListener('pointermove', e => {
+    if (!hist) return;
+    const g = geom(id), b = svg.getBoundingClientRect(), px = (e.clientX - b.left) / b.width * W;
+    const all = [...new Set(g.ser.flat().map(p => p[0]))]; if (!all.length) return;
+    const t = all.reduce((a, c) => Math.abs(g.x(c) - px) < Math.abs(g.x(a) - px) ? c : a), c = svg.querySelector('.cross'), x = g.x(Math.max(t, hist.since));
+    c.style.display = ''; c.setAttribute('x1', x); c.setAttribute('x2', x); c.setAttribute('y1', T); c.setAttribute('y2', H - B);
+    showTip(e, `${when(t)}${g.reg.targets.map((tt, i) => { const p = g.ser[i].find(q => q[0] === t); return `<br><i class="ln k${i + 1}" style="display:inline-block;vertical-align:middle"></i> ${esc(tt.name)} <strong>${p ? ms(p[1]) : '無資料'}</strong>${p?.[2] ? ` 丟包 ${Math.round(p[2] * 100)}%` : ''}`; }).join('')}`);
+  });
+  svg.addEventListener('pointerleave', () => { hideTip(); const c = svg.querySelector('.cross'); if (c) c.style.display = 'none'; });
+}
+async function loadHist() { try { hist = await api(`/api/history?hours=${hours}`); drawCharts(); } catch { /* 狀態區會顯示離線 */ } }
+
+$('#regions').addEventListener('click', async e => {
+  const b = e.target.closest('[data-t]'); if (!b) return;
+  const t = state.regions.flatMap(r => r.targets).find(x => x.id === b.dataset.t), body = $('#tracebody');
+  body.innerHTML = `<h2>到${esc(t.name)}的路由</h2><p>追蹤中，最長約 40 秒。</p>`; $('#trace').showModal();
+  try {
+    const r = await api(`/api/trace?id=${t.id}`, { method: 'POST' });
+    body.innerHTML = `<h2>到${esc(t.name)}的路由</h2><p class="note">${esc(r.ip)}</p><table><thead><tr><th>跳</th><th>位址</th><th class="num">延遲</th></tr></thead>${r.hops.map(h => `<tr><td>${h.hop}</td><td>${h.ip ? `<code>${esc(h.ip)}</code>` : '<span class="muted">未回應</span>'}</td><td class="num">${h.ms == null ? '' : ms(h.ms)}</td></tr>`).join('')}</table><p class="note">延遲突然增加約 30 ms 以上的那一跳，通常就是跨海段。中間節點未回應屬常見設定，不代表故障。</p>`;
+  } catch (err) { body.innerHTML = `<h2>路由追蹤失敗</h2><p>${esc(err.message)}</p>`; }
+});
+
+// ---------- 地球儀 ----------
+// 預設跟隨系統；遠端桌面會讓系統回報「減少動畫」，因此提供手動開關
+let motion = localStorage.getItem('motion') ? localStorage.getItem('motion') === 'on' : !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motionBtn = $('#motion');
+motionBtn.setAttribute('aria-pressed', motion);
+motionBtn.addEventListener('click', () => { motion = !motion; localStorage.setItem('motion', motion ? 'on' : 'off'); motionBtn.setAttribute('aria-pressed', motion); globe?.setMotion(motion); });
+async function loadMap() {
+  try {
+    const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
+    if (!m.cables.length) return void setTimeout(loadMap, 5000);
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion }); paintCables(); drawRoute(false);
+  } catch { setTimeout(loadMap, 5000); }
+}
+const cableFaults = id => (state?.faults?.faults ?? []).filter(f => f.mapId === id);
+function paintCables() {
+  if (!globe || !state) return;
+  const status = Object.fromEntries(map.cables.filter(c => c.tw).map(c => { const f = cableFaults(c.id); return [c.id, c.planned ? 'plan' : f.some(x => x.kind === 'cut') ? 'cut' : f.length ? 'partial' : 'ok']; }));
+  const best = r => { const xs = r.targets.map(t => t.rtt).filter(x => x != null); return xs.length ? Math.min(...xs) : null; };
+  const data = { status, faults: state.faults?.faults ?? [], nodes: state.regions.filter(r => NODE_AT[r.id]).map(r => ({ id: r.id, name: r.name, state: r.state, rtt: best(r), at: NODE_AT[r.id] })) };
+  const key = JSON.stringify(data); if (key !== painted) { painted = key; globe.setData(data); }
+}
+function onHover(h, e) {
+  if (!h) return hideTip();
+  if (h.fault) { const x = h.fault; return showTip(e, `<strong>${esc(x.name)}</strong><br>${esc(x.detail)}<br>${x.since} 起，${esc(x.retiring ? `預計 ${x.eta} 除役` : `預計 ${x.eta ?? x.etaText} 修復`)}`); }
+  if (h.node) return showTip(e, `<strong>${esc(h.node.name)}</strong> ${ST[h.node.state][1]}<br>最低延遲 ${ms(h.node.rtt)}`);
+  if (h.landing) return showTip(e, `登陸站：${esc(h.landing.name)}`);
+  const x = map.cables.find(q => q.id === h.cable), fs = cableFaults(h.cable);
+  showTip(e, `<strong>${esc(x.name)}</strong><br>${x.planned ? `規劃中，預計 ${x.rfs} 年啟用` : `${x.rfs} 年啟用${fs.length ? fs.map(q => `<br>${esc(q.name)}：${esc(q.detail)}`).join('') : '<br>無通報障礙'}`}`);
+}
+const press = (box, b) => box.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+$('#views').addEventListener('click', e => { if (!VIEWS[e.target.dataset.v]) return; press($('#views'), e.target); globe?.fly(e.target.dataset.v); });
+$('#zoom').addEventListener('click', e => { const f = +e.target.dataset.z; if (f) globe?.zoom(f); });
+$('#ranges').addEventListener('click', e => { if (!e.target.dataset.h) return; press($('#ranges'), e.target); hours = +e.target.dataset.h; loadHist(); });
+
+showPage(); await loadState(); await loadHist(); loadMap();
+setInterval(loadState, 10000); setInterval(loadHist, 30000);
