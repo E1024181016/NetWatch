@@ -64,16 +64,30 @@ pub fn ping_ms(ip: &str) -> Option<u32> {
 }
 #[derive(Clone, Debug)]
 pub struct Trace { pub hops: Vec<(u8, String)>, pub reached: bool }
-/// 同時送出各 TTL 的探測，多輪合併，補上偶爾不回應的節點
+/// 由近到遠分批探測，碰到目的地就停；之後幾輪只補沒回應的節點。
+/// 一次對同一位址送太多封包會被沿途或目的地限流，連一般 ping 都會暫時不通
 pub fn trace(ip: &str, max: u8, passes: u32) -> Trace {
     let Ok(to) = ip.parse::<Ipv4Addr>() else { return Trace { hops: vec![], reached: false } };
+    trace_with(max, passes, |n| os::echo(to, n, 1000))
+}
+const BATCH: u8 = 6;
+fn trace_with(max: u8, passes: u32, probe: impl Fn(u8) -> Option<os::Echo> + Sync) -> Trace {
     let (mut by, mut end, mut hit) = (BTreeMap::<u8, os::Echo>::new(), max, false);
     for pass in 0..passes {
-        let ttls: Vec<u8> = (1..=end).filter(|n| pass < 2 || !by.contains_key(n)).collect(); // 第三輪起只補沒回應的
-        let hs = par(&ttls, |n| (*n, os::echo(to, *n, 1000)));
-        if let Some((n, _)) = hs.iter().find(|(_, h)| h.is_some_and(|h| h.end)) { end = end.min(*n); hit = true; }
-        for (n, h) in hs { if let Some(h) = h { by.entry(n).or_insert(h); } }
-        if pass > 0 && !hit { end = end.min(by.keys().last().copied().unwrap_or(0) + 3); } // 目的地不回應時，不必再試後面的節點
+        let mut from = 1;
+        while from <= end {
+            let to = end.min(from + BATCH - 1);
+            let ttls: Vec<u8> = (from..=to).filter(|n| !by.contains_key(n)).collect();
+            for (n, h) in par(&ttls, |n| (*n, probe(*n))) {
+                let Some(h) = h else { continue };
+                if h.end { end = end.min(n); hit = true; }
+                by.insert(n, h);
+            }
+            from = to + 1;
+            // 連續兩批都沒有回應，後面多半也不會有
+            if pass == 0 && !hit && from > by.keys().last().copied().unwrap_or(0) + BATCH * 2 { break; }
+        }
+        if !hit { end = end.min(by.keys().last().copied().unwrap_or(0) + 3); } // 目的地不回應時，不必再試後面的節點
     }
     by.retain(|n, _| *n <= end);
     Trace { reached: by.values().any(|h| h.end), hops: by.into_iter().map(|(n, h)| (n, h.ip.to_string())).collect() }
@@ -189,6 +203,24 @@ pub fn describe(sig: &[String]) -> String {
 mod tests {
     use super::*;
     fn at(h: Option<&str>, a: Option<u32>) -> Option<String> { locate(h, a).and_then(|p| p.city.or(p.cc)) }
+    #[test]
+    fn trace_is_gentle() {
+        use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        let run = |len: u8, dead: &'static [u8], answers: bool| {
+            let n = AtomicU32::new(0);
+            let t = trace_with(30, 4, |ttl| {
+                n.fetch_add(1, Relaxed);
+                if ttl >= len { answers.then_some(os::Echo { ip: Ipv4Addr::new(9, 9, 9, 9), ms: 1, end: true }) }
+                else { (!dead.contains(&ttl)).then_some(os::Echo { ip: Ipv4Addr::new(1, 1, 1, ttl), ms: 1, end: false }) }
+            });
+            (t.reached, t.hops.iter().map(|h| h.0).collect::<Vec<_>>(), n.into_inner())
+        };
+        assert_eq!(run(3, &[], true), (true, vec![1, 2, 3], 6));
+        assert_eq!(run(13, &[4, 5, 7], true), (true, vec![1, 2, 3, 6, 8, 9, 10, 11, 12, 13], 27));
+        let (reached, hops, n) = run(9, &[], false);
+        assert_eq!((reached, hops.len(), n), (false, 8, 33)); // 首輪 24 次，之後三輪各補 3 個
+        assert_eq!(run(1, &[], false).1.len(), 0);
+    }
     #[test]
     fn targets() {
         for (x, y) in [(" 8.8.8.8 ", "8.8.8.8"), ("https://1.1.1.1/dns?x=1", "1.1.1.1"), ("9.9.9.9:443", "9.9.9.9"), ("192.168.1.1", "192.168.1.1"), ("https://Example.com/a", "example.com")] { assert_eq!(clean_target(x).as_deref(), Ok(y), "{x}"); }

@@ -239,7 +239,7 @@ function renderSvcPath() {
   let body = `<p class="note">輸入 IP 或網域，或選一個服務，查看從${PC()}到它沿途經過的節點。</p>`;
   if (s) {
     const r = svcRes;
-    body = `<h2 class="wl">${mark(s)}${esc(s.name)}</h2>${ip ? '' : `<p>${badge(s.state, esc(s.label))}</p>`}${svcErr ? `<p class="err">${esc(svcErr)}</p>` : !r ? '<p class="note">正在追蹤到目的地的每個節點，約需 5 到 15 秒。</p>' : `<p class="site">${ip ? ipLine(r) : `${r.place ? `由${esc(r.place.name)}的機房服務` : '業者沒有標示機房位置'}${r.connected ? '' : '；目前連不上，以下是封包能走到的地方'}`}</p><p class="segs">${segHtml(r.segments)}</p>${hopsHtml(s, r, s.last?.tcp, r.connected || (ip ? null : false))}${r.hops.length && r.hops.every(h => h.local) ? '' : cableHtml(r.cables, true)}`}
+    body = `<h2 class="wl">${mark(s)}${esc(s.name)}</h2>${ip ? '' : `<p>${badge(s.state, esc(s.label))}</p>`}${svcErr ? `<p class="err">${esc(svcErr)}</p>` : !r ? '<p class="note">正在追蹤到目的地的每個節點，約需 5 到 15 秒，沒有回應時會再久一些。</p>' : `<p class="site">${ip ? ipLine(r) : `${r.place ? `由${esc(r.place.name)}的機房服務` : '業者沒有標示機房位置'}${r.connected ? '' : '；目前連不上，以下是封包能走到的地方'}`}</p><p class="segs">${segHtml(r.segments)}</p>${hopsHtml(s, r, s.last?.tcp, r.connected || (ip ? null : false))}${r.hops.length && r.hops.every(h => h.local) ? '' : cableHtml(r.cables, true)}`}
       <div class="seg acts">${r || svcErr ? '<button data-act="again">重新追蹤</button>' : ''}${ip ? '' : '<button data-act="detail">連線階段與官方公告</button>'}</div>`;
   }
   box.innerHTML = pick + body; wrap.scrollTop = top; if (sel) box.querySelector(sel)?.focus({ preventScroll: true });
@@ -278,7 +278,7 @@ function renderDnsMap() {
     const s = dnsState(d.id), open = pickedDns === d.id;
     return `<button class="route" data-dnsp="${d.id}" aria-pressed="${open}"><span class="row"><strong class="wl">${logo(d)}${esc(d.name)}</strong><span class="muted">${d.pending ? '疑似換機房，複查中' : s?.ms != null ? ms(s.ms) : ''}</span></span>
       <span class="site">${s && s.state !== 'ok' && s.state !== 'learning' ? badge(s.state) + ' ' : ''}${d.place?.name ? `${esc(d.place.name)}機房` : '業者沒有提供機房位置'}</span>
-      <span class="segs" style="display:block">${segHtml(d.segments)}</span></button>${open ? `<div class="detail">${dnsErr ? `<p class="err">${esc(dnsErr)}</p>` : !dnsRes ? '<p class="note">正在追蹤每個節點，約需 5 到 15 秒。</p>' : hopsHtml(d, dnsRes, s?.ms, s?.ms != null)}${cableHtml(d.cables, true)}${dnsRes || dnsErr ? '<div class="seg acts"><button data-dnsagain>重新追蹤</button></div>' : ''}</div>` : ''}`;
+      <span class="segs" style="display:block">${segHtml(d.segments)}</span></button>${open ? `<div class="detail">${dnsErr ? `<p class="err">${esc(dnsErr)}</p>` : !dnsRes ? '<p class="note">正在追蹤每個節點，約需 5 到 15 秒，沒有回應時會再久一些。</p>' : hopsHtml(d, dnsRes, s?.ms, s?.ms != null)}${cableHtml(d.cables, true)}${dnsRes || dnsErr ? '<div class="seg acts"><button data-dnsagain>重新追蹤</button></div>' : ''}</div>` : ''}`;
   }).join('')}`;
   box.scrollTop = top; if (focus) box.querySelector(`[data-dnsp="${focus}"]`)?.focus({ preventScroll: true });
 }

@@ -271,7 +271,13 @@ impl Engine {
     }
     /// 追蹤一次並附上電信商與地點；斷線而沒有任何公開節點時回傳 None
     fn trace_path(&self, ip: &str, max: u8, owner: Option<&str>, passes: u32) -> Option<Path> {
-        let r = routes::trace(ip, max, passes);
+        let mut r = routes::trace(ip, max, passes);
+        // 連得上卻沒有任何公開節點回應：可能剛被限流，也有線路在靜置後會先丟掉幾秒的 ping。
+        // 每秒 ping 一次，等到有回應再追蹤一次
+        if routes::is_public(ip) && !r.hops.iter().any(|h| routes::is_public(&h.1)) && par(&[443, 80, 53], |x| probes::tcp_connect(ip, *x).is_some()).contains(&true) {
+            let awake = ip.parse().is_ok_and(|to| (0..20).any(|_| os::echo(to, 128, 700).is_some() || { std::thread::sleep(std::time::Duration::from_millis(300)); false }));
+            if awake { r = routes::trace(ip, max, passes.min(2)); }
+        }
         let hops = par(&r.hops, |(ttl, h)| {
             let i = self.hop_info(h);
             Hop { ttl: *ttl, ip: h.clone(), org: if h == ip && owner.is_some() { owner.map(Into::into) } else { i.org }, city: i.place.city, cc: i.place.cc, at: i.place.at, host: i.host }
@@ -380,7 +386,8 @@ impl Engine {
         let asked = now();
         *lock(&self.svc_want) = id.into();
         let cached = |after: i64| lock(&self.svc_cache).get(id).filter(|v| v["at"].as_i64().unwrap_or(0) >= after).cloned();
-        let hit = if fresh { None } else { cached(asked - 300_000) };
+        // 剛追蹤完又重按時沿用結果，避免封包太密集被路由器限流
+        let hit = if fresh { cached(asked - 20_000).filter(|v| v.get("error").is_none()) } else { cached(asked - 300_000) };
         let mut r = match hit {
             Some(r) => r,
             None => {
@@ -405,9 +412,9 @@ impl Engine {
         if ip == blocking::BLOCK_IP.to_string() { return fail("網域遭 DNS 封鎖，沒有連到真正的服務"); }
         let (p, own, at) = std::thread::scope(|s| {
             let (o, d) = (s.spawn(|| self.hop_info(&ip)), s.spawn(|| dns.and_then(|r| self.dns_site(r))));
-            (self.trace_path(&ip, 30, dns.and_then(|r| r.org.as_deref()), 4), o.join().unwrap_or_default(), d.join().ok().flatten())
+            (self.trace_path(&ip, 30, dns.and_then(|r| r.org.as_deref()), 3), o.join().unwrap_or_default(), d.join().ok().flatten())
         });
-        let Some(p) = p else { return fail(if routes::is_public(&ip) { "沒有任何節點回應，請確認網路連線" } else { "區網內的這個位址沒有回應，可能不存在、關機或擋下追蹤" }) };
+        let Some(p) = p else { return fail(if routes::is_public(&ip) && par(&[443, 80, 53], |x| probes::tcp_connect(&ip, *x).is_some()).contains(&true) { "目的地連得上，但沒有節點回應追蹤，可能被途中的路由器或防火牆擋下，也可能只是暫時的，可以稍後再試" } else if routes::is_public(&ip) { "沒有任何節點回應，請確認網路連線" } else { "區網內的這個位址沒有回應，可能不存在、關機或擋下追蹤" }) };
         let rtt = par(&p.hops, |h| routes::ping_ms(&h.ip));
         // 自行輸入的目的地沒有網頁檢查可參考，不回應追蹤時改試常見連接埠
         let connected = if target.is_some() { p.reached || par(&[443, 80, 53, 22], |x| probes::tcp_connect(&ip, *x).is_some()).contains(&true) } else { v.responded };
