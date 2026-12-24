@@ -1,12 +1,18 @@
 [package]
 name = "netwatch"
-version = "2.0.1"
+version = "2.1.0"
 edition = "2024"
 publish = false
 
 [[bin]]
 name = "NetWatch"
 path = "src/main.rs"
+
+# Android 版（在 Windows 上編譯時為空的）
+[lib]
+name = "netwatch_core"
+path = "src/android.rs"
+crate-type = ["cdylib"]
 
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
@@ -17,14 +23,20 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
-tao = "0.38.0"
-tiny_http = "0.12.0"
 ureq = "2"
 url = "2.5.9"
 webpki-roots = "1.0.12"
+
+[target.'cfg(windows)'.dependencies]
+tao = "0.38.0"
+tiny_http = "0.12.0"
 windows = { version = "0.62.2", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Win32_System_Registry"] }
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Security"] }
 wry = "0.58.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21.1", default-features = false }
+libc = "0.2"
 
 [profile.release]
 opt-level = 3

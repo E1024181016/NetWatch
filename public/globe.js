@@ -340,17 +340,22 @@ export class Globe {
     return id ? { cable: id } : null;
   }
   bind() {
-    const c = this.cv; let drag = null, trail = [];
+    const c = this.cv; let drag = null, trail = [], down = null, pinch = 0;
+    const touches = new Map(), gap = () => { const [a, b] = touches.values(); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
     c.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); this.zoom(e.deltaY > 0 ? 1 / 1.18 : 1.18); }, { passive: false });
-    c.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; trail = [[e.timeStamp, ...drag]]; this.anim = this.vel = null; c.setPointerCapture(e.pointerId); this.set(null); this.onHover(null, e); });
+    c.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; if (e.pointerType === 'touch') { touches.set(e.pointerId, down); if (touches.size === 2) { pinch = gap(); down = drag = null; return; } } drag = [e.clientX, e.clientY]; trail = [[e.timeStamp, ...drag]]; this.anim = this.vel = null; c.setPointerCapture(e.pointerId); this.set(null); this.onHover(null, e); });
     for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, e => {
+      touches.delete(e.pointerId); if (touches.size < 2) pinch = 0;
+      // 觸控沒有滑過的動作，改以輕點顯示說明
+      if (n === 'pointerup' && e.pointerType === 'touch' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 8) { const b = c.getBoundingClientRect(), h = this.pick(e.clientX - b.left, e.clientY - b.top); this.set(h?.cable ?? null); this.onHover(h, e); }
       // 以放開前約 80 毫秒的平均速度滑行；停住再放開則不滑
       const a = trail.find(p => e.timeStamp - p[0] < 80), b = trail.at(-1);
       if (drag && n === 'pointerup' && !this.still.matches && a && b && b[0] - a[0] > 8 && e.timeStamp - b[0] < 60) this.vel = [1, 2].map(i => Math.max(-4, Math.min(4, (b[i] - a[i]) / (b[0] - a[0]))));
       drag = null;
     });
-    c.addEventListener('pointerleave', e => { this.set(null); this.onHover(null, e); });
+    c.addEventListener('pointerleave', e => { if (e.pointerType === 'touch') return; this.set(null); this.onHover(null, e); });
     c.addEventListener('pointermove', e => {
+      if (touches.has(e.pointerId)) { touches.set(e.pointerId, [e.clientX, e.clientY]); if (pinch) { const g = gap(); if (Math.abs(g / pinch - 1) > 0.04) { this.zoom(g / pinch); pinch = g; } return; } if (!drag) return; }
       if (drag) {
         this.turn(e.clientX - drag[0], e.clientY - drag[1]);
         drag = [e.clientX, e.clientY]; trail.push([e.timeStamp, ...drag]); if (trail.length > 40) trail.shift(); return;

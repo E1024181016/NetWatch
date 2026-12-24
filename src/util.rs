@@ -13,6 +13,21 @@ macro_rules! re {
     }};
 }
 
+static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+#[macro_export]
+macro_rules! log { ($($a:tt)*) => { $crate::util::write_log(&format!($($a)*)) }; }
+pub fn write_log(s: &str) {
+    use std::io::Write;
+    let l = format!("{} {s}", chrono::Local::now().format("%Y/%m/%d %H:%M:%S"));
+    eprintln!("{l}");
+    if let Some(f) = lock(&LOG).as_mut() { let _ = writeln!(f, "{l}"); }
+}
+/// 接續寫入，重新啟動後仍查得到先前的錯誤；超過 1 MB 時換新檔並保留前一份
+pub fn open_log(p: &std::path::Path) {
+    if std::fs::metadata(p).is_ok_and(|m| m.len() > 1 << 20) { let _ = std::fs::rename(p, p.with_extension("old.log")); }
+    *lock(&LOG) = std::fs::OpenOptions::new().create(true).append(true).open(p).ok();
+}
+
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }

@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Mutex;
 
-pub struct Db(Mutex<Connection>);
+/// 第二個欄位為目前網路的代號；手機換網路時延遲差很多，分開記錄才不會誤判
+pub struct Db(Mutex<Connection>, Mutex<String>);
 /// 寫入失敗（例如磁碟已滿）只記錄，監測繼續
 fn warn<T: Default>(r: Result<T>) -> T { r.unwrap_or_else(|e| { crate::log!("資料庫錯誤：{e}"); T::default() }) }
 
@@ -29,8 +30,12 @@ impl Db {
             CREATE INDEX IF NOT EXISTS blocklist_i ON blocklist(domain);
             CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, title TEXT, detail TEXT);
             CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT, ts INTEGER);")?;
-        Ok(Db(Mutex::new(c)))
+        Ok(Db(Mutex::new(c), Mutex::default()))
     }
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn set_net(&self, id: &str) { *lock(&self.1) = id.into(); }
+    pub fn net(&self) -> String { lock(&self.1).clone() }
+    pub fn key(&self, id: &str) -> String { format!("{}{id}", lock(&self.1)) }
     fn run(&self, sql: &str, p: impl rusqlite::Params) { warn(lock(&self.0).prepare_cached(sql).and_then(|mut s| s.execute(p))); }
     fn all<T>(&self, sql: &str, p: impl rusqlite::Params, f: impl FnMut(&rusqlite::Row) -> Result<T>) -> Vec<T> {
         warn((|| lock(&self.0).prepare_cached(sql)?.query_map(p, f)?.collect())())
@@ -39,17 +44,18 @@ impl Db {
     fn batch<T>(&self, sql: &str, rows: &[T], f: impl Fn(&mut rusqlite::CachedStatement, &T) -> Result<usize>) {
         warn((|| { let mut c = lock(&self.0); let t = c.transaction()?; { let mut s = t.prepare_cached(sql)?; for r in rows { f(&mut s, r)?; } } t.commit() })());
     }
-    pub fn add_probes(&self, ts: i64, rows: &[(&str, Probe)]) { self.batch("INSERT INTO probe VALUES(?,?,?,?,?)", rows, |s, (id, r)| s.execute(params![ts, id, r.rtt, r.sent, r.lost])); }
-    pub fn add_dns(&self, ts: i64, rows: &[(&str, DnsRow)]) { self.batch("INSERT INTO dns VALUES(?,?,?,?,?,?,?,?,?)", rows, |s, (id, r)| s.execute(params![ts, id, r.ok, r.total, r.ms, r.fresh_ms, r.hijack, json!(r.failed).to_string(), json!(r.bogus).to_string()])); }
-    pub fn add_svc(&self, ts: i64, rows: &[(&str, SvcRow)]) { self.batch("INSERT INTO svc VALUES(?,?,?,?,?,?,?,?,?)", rows, |s, (id, r)| s.execute(params![ts, id, r.status, r.err, r.total, r.dns, r.tcp, r.tls, r.ttfb])); }
-    pub fn recent_probes(&self, id: &str, since: i64) -> Vec<Probe> { self.all("SELECT rtt, sent, lost FROM probe WHERE target=? AND ts>? ORDER BY ts DESC LIMIT 10", params![id, since], |r| Ok(Probe { rtt: r.get(0)?, sent: r.get(1)?, lost: r.get(2)? })) }
+    pub fn add_probes(&self, ts: i64, rows: &[(&str, Probe)]) { self.batch("INSERT INTO probe VALUES(?,?,?,?,?)", rows, |s, (id, r)| s.execute(params![ts, self.key(id), r.rtt, r.sent, r.lost])); }
+    pub fn add_dns(&self, ts: i64, rows: &[(&str, DnsRow)]) { self.batch("INSERT INTO dns VALUES(?,?,?,?,?,?,?,?,?)", rows, |s, (id, r)| s.execute(params![ts, self.key(id), r.ok, r.total, r.ms, r.fresh_ms, r.hijack, json!(r.failed).to_string(), json!(r.bogus).to_string()])); }
+    pub fn add_svc(&self, ts: i64, rows: &[(&str, SvcRow)]) { self.batch("INSERT INTO svc VALUES(?,?,?,?,?,?,?,?,?)", rows, |s, (id, r)| s.execute(params![ts, self.key(id), r.status, r.err, r.total, r.dns, r.tcp, r.tls, r.ttfb])); }
+    pub fn recent_probes(&self, id: &str, since: i64) -> Vec<Probe> { self.all("SELECT rtt, sent, lost FROM probe WHERE target=? AND ts>? ORDER BY ts DESC LIMIT 10", params![self.key(id), since], |r| Ok(Probe { rtt: r.get(0)?, sent: r.get(1)?, lost: r.get(2)? })) }
     pub fn recent_dns(&self, id: &str, since: i64) -> Vec<DnsRow> {
         let l = |s: String| serde_json::from_str(&s).unwrap_or_default();
-        self.all("SELECT ok, total, ms, fresh, hijack, failed, bogus FROM dns WHERE resolver=? AND ts>? ORDER BY ts DESC LIMIT 5", params![id, since], |r| Ok(DnsRow { ok: r.get(0)?, total: r.get(1)?, ms: r.get(2)?, fresh_ms: r.get(3)?, hijack: r.get(4)?, failed: l(r.get(5)?), bogus: l(r.get(6)?) }))
+        self.all("SELECT ok, total, ms, fresh, hijack, failed, bogus FROM dns WHERE resolver=? AND ts>? ORDER BY ts DESC LIMIT 5", params![self.key(id), since], |r| Ok(DnsRow { ok: r.get(0)?, total: r.get(1)?, ms: r.get(2)?, fresh_ms: r.get(3)?, hijack: r.get(4)?, failed: l(r.get(5)?), bogus: l(r.get(6)?) }))
     }
-    pub fn recent_svc(&self, id: &str, since: i64) -> Vec<SvcRow> { self.all("SELECT ts, status, err, total, dns, tcp, tls, ttfb FROM svc WHERE id=? AND ts>? ORDER BY ts DESC LIMIT 10", params![id, since], |r| Ok(SvcRow { ts: r.get(0)?, status: r.get(1)?, err: r.get(2)?, total: r.get(3)?, dns: r.get(4)?, tcp: r.get(5)?, tls: r.get(6)?, ttfb: r.get(7)? })) }
+    pub fn recent_svc(&self, id: &str, since: i64) -> Vec<SvcRow> { self.all("SELECT ts, status, err, total, dns, tcp, tls, ttfb FROM svc WHERE id=? AND ts>? ORDER BY ts DESC LIMIT 10", params![self.key(id), since], |r| Ok(SvcRow { ts: r.get(0)?, status: r.get(1)?, err: r.get(2)?, total: r.get(3)?, dns: r.get(4)?, tcp: r.get(5)?, tls: r.get(6)?, ttfb: r.get(7)? })) }
     /// 最近 7 天的中位數，不含最近 5 分鐘
     fn baseline(&self, table: &str, col: &str, key: &str, id: &str) -> Baseline {
+        let id = &self.key(id);
         let (from, to) = (now() - 7 * DAY, now() - 300_000);
         let w = format!("FROM {table} WHERE {key}=?1 AND ts>?2 AND ts<?3 AND {col} IS NOT NULL");
         let c = lock(&self.0);
@@ -60,18 +66,18 @@ impl Db {
         })())
     }
     pub fn probe_baseline(&self, id: &str) -> Baseline {
-        let loss: Vec<Option<f64>> = self.all("SELECT 1.0*SUM(lost)/SUM(sent) FROM probe WHERE target=? AND ts>? AND ts<?", params![id, now() - 7 * DAY, now() - 300_000], |r| r.get(0));
+        let loss: Vec<Option<f64>> = self.all("SELECT 1.0*SUM(lost)/SUM(sent) FROM probe WHERE target=? AND ts>? AND ts<?", params![self.key(id), now() - 7 * DAY, now() - 300_000], |r| r.get(0));
         Baseline { loss: loss.first().copied().flatten().unwrap_or(0.0), ..self.baseline("probe", "rtt", "target", id) }
     }
     pub fn dns_baseline(&self, id: &str) -> Baseline { self.baseline("dns", "ms", "resolver", id) }
     pub fn svc_baseline(&self, id: &str) -> Baseline { self.baseline("svc", "total", "id", id) }
     pub fn svc_bins(&self, id: &str, since: i64, size: i64, n: usize) -> Vec<Option<f64>> {
         let mut a = vec![None; n];
-        for (b, bad) in self.all("SELECT (ts-?1)/?2 AS b, AVG(err IS NOT NULL) FROM svc WHERE id=?3 AND ts>?1 GROUP BY b", params![since, size, id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) { if let Some(x) = a.get_mut(b as usize) { *x = Some((bad * 100.0).round() / 100.0); } }
+        for (b, bad) in self.all("SELECT (ts-?1)/?2 AS b, AVG(err IS NOT NULL) FROM svc WHERE id=?3 AND ts>?1 GROUP BY b", params![since, size, self.key(id)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) { if let Some(x) = a.get_mut(b as usize) { *x = Some((bad * 100.0).round() / 100.0); } }
         a
     }
     pub fn history(&self, id: &str, since: i64, bucket: i64) -> Vec<Value> {
-        self.all("SELECT ts/?1*?1 AS t, AVG(rtt), 1.0*SUM(lost)/SUM(sent) FROM probe WHERE target=?2 AND ts>?3 GROUP BY t ORDER BY t", params![bucket, id, since],
+        self.all("SELECT ts/?1*?1 AS t, AVG(rtt), 1.0*SUM(lost)/SUM(sent) FROM probe WHERE target=?2 AND ts>?3 GROUP BY t ORDER BY t", params![bucket, self.key(id), since],
             |r| Ok(json!([r.get::<_, i64>(0)?, r.get::<_, Option<f64>>(1)?.map(|x| (x * 10.0).round() / 10.0), (r.get::<_, f64>(2)? * 100.0).round() / 100.0])))
     }
     pub fn event(&self, level: &str, title: &str, detail: &str) { self.run("INSERT INTO events(ts,level,title,detail) VALUES(?,?,?,?)", params![now(), level, title, detail]); }

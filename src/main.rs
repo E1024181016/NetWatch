@@ -7,33 +7,21 @@ mod desktop;
 mod dnspath;
 mod engine;
 mod http;
+#[path = "win.rs"]
+mod os;
 mod probes;
 mod routes;
+mod serve;
 mod services;
 mod sources;
 mod tables;
 mod traffic;
 mod util;
-mod win;
 
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static LOG: Mutex<Option<File>> = Mutex::new(None);
-#[macro_export]
-macro_rules! log { ($($a:tt)*) => { $crate::write_log(&format!($($a)*)) }; }
-pub fn write_log(s: &str) {
-    let l = format!("{} {s}", chrono::Local::now().format("%Y/%m/%d %H:%M:%S"));
-    eprintln!("{l}");
-    if let Some(f) = util::lock(&LOG).as_mut() { let _ = writeln!(f, "{l}"); }
-}
-/// 接續寫入，重新啟動後仍查得到先前的錯誤；超過 1 MB 時換新檔並保留前一份
-fn open_log(p: &Path) {
-    if fs::metadata(p).is_ok_and(|m| m.len() > 1 << 20) { let _ = fs::rename(p, p.with_extension("old.log")); }
-    *util::lock(&LOG) = OpenOptions::new().create(true).append(true).open(p).ok();
-}
+use util::{open_log, write_log};
 
 pub struct App { pub home: PathBuf, pub cfg: config::Config }
 /// 程式旁邊有 NetWatch 的 config.json 時，資料放在同一個資料夾；否則放在 %LOCALAPPDATA%\NetWatch
@@ -62,7 +50,7 @@ fn main() {
         // 只提供網頁介面，供測試或搭配瀏覽器使用
         let e = engine::Engine::new(app.cfg, db, |_| {});
         e.start();
-        let port = http::serve(e, false)?;
+        let port = serve::serve(e, false)?;
         log!("NetWatch v{} 執行中：http://127.0.0.1:{port}", env!("CARGO_PKG_VERSION"));
         loop { std::thread::park(); }
     });

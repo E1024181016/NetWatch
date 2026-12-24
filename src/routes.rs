@@ -1,7 +1,7 @@
 use crate::probes::{self, is_bogon};
 use crate::tables::{self as T, get};
 use crate::util::{now, par, DAY};
-use crate::{re, win};
+use crate::{re, os};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
@@ -60,17 +60,17 @@ pub fn org_of(asn: Option<u32>, as_name: Option<&str>, host: Option<&str>) -> Op
 /// 直接 ping 節點兩次取較快者；很多路由器不回應
 pub fn ping_ms(ip: &str) -> Option<u32> {
     let ip: Ipv4Addr = ip.parse().ok()?;
-    (0..2).filter_map(|_| win::echo(ip, 128, 1000).filter(|e| e.end).map(|e| e.ms)).min()
+    (0..2).filter_map(|_| os::echo(ip, 128, 1000).filter(|e| e.end).map(|e| e.ms)).min()
 }
 #[derive(Clone, Debug)]
 pub struct Trace { pub hops: Vec<(u8, String)>, pub reached: bool }
 /// 同時送出各 TTL 的探測，多輪合併，補上偶爾不回應的節點
 pub fn trace(ip: &str, max: u8, passes: u32) -> Trace {
     let Ok(to) = ip.parse::<Ipv4Addr>() else { return Trace { hops: vec![], reached: false } };
-    let (mut by, mut end, mut hit) = (BTreeMap::<u8, win::Echo>::new(), max, false);
+    let (mut by, mut end, mut hit) = (BTreeMap::<u8, os::Echo>::new(), max, false);
     for pass in 0..passes {
         let ttls: Vec<u8> = (1..=end).filter(|n| pass < 2 || !by.contains_key(n)).collect(); // 第三輪起只補沒回應的
-        let hs = par(&ttls, |n| (*n, win::echo(to, *n, 1000)));
+        let hs = par(&ttls, |n| (*n, os::echo(to, *n, 1000)));
         if let Some((n, _)) = hs.iter().find(|(_, h)| h.is_some_and(|h| h.end)) { end = end.min(*n); hit = true; }
         for (n, h) in hs { if let Some(h) = h { by.entry(n).or_insert(h); } }
         if pass > 0 && !hit { end = end.min(by.keys().last().copied().unwrap_or(0) + 3); } // 目的地不回應時，不必再試後面的節點
@@ -83,7 +83,7 @@ pub fn traceroute(ip: &str) -> Vec<(u8, Option<u32>, Option<String>)> {
     let Ok(to) = ip.parse::<Ipv4Addr>() else { return vec![] };
     let ttls: Vec<u8> = (1..=20).collect();
     let mut out = vec![];
-    for (n, hs) in par(&ttls, |n| (*n, (0..3).filter_map(|_| win::echo(to, *n, 700)).collect::<Vec<_>>())) {
+    for (n, hs) in par(&ttls, |n| (*n, (0..3).filter_map(|_| os::echo(to, *n, 700)).collect::<Vec<_>>())) {
         out.push((n, hs.iter().map(|h| h.ms).min(), hs.first().map(|h| h.ip.to_string())));
         if hs.iter().any(|h| h.end) { break; }
     }

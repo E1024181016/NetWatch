@@ -6,6 +6,12 @@ use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_INSUFFICIENT_B
 use windows_sys::Win32::NetworkManagement::IpHelper::*;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6};
 
+pub const MOBILE: bool = false;
+pub fn metered() -> bool { false }
+pub fn online() -> bool { true }
+pub fn wait_active() {}
+pub fn pause(d: std::time::Duration) { std::thread::sleep(d); }
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Echo {
     pub ip: Ipv4Addr,

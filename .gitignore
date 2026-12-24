@@ -4,3 +4,5 @@ config.local.json
 *.log
 dist/
 /target/
+android/*.jks
+android/*.pass

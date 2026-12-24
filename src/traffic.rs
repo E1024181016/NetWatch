@@ -1,6 +1,6 @@
 use crate::re;
 use crate::util::get_text;
-use crate::win::Counters;
+use crate::os::Counters;
 use serde::{Deserialize, Serialize};
 
 pub const PAGE: &str = "https://www.tpix.net.tw/traffic.html";

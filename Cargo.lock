@@ -1362,11 +1362,13 @@ dependencies = [
 
 [[package]]
 name = "netwatch"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
  "include_dir",
+ "jni",
+ "libc",
  "regex",
  "rusqlite",
  "rustls",

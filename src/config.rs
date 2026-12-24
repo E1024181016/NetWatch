@@ -4,7 +4,9 @@ use serde_json::Value;
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub host: String,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub port: u16,
     pub probe_interval_sec: u64,
     pub dns_interval_sec: u64,

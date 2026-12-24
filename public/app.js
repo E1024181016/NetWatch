@@ -34,7 +34,10 @@ async function loadState() {
   document.documentElement.dataset.level = v.level;
   document.title = `${v.level === 'good' || v.level === 'learning' ? '' : '⚠ '}${v.title}｜NetWatch`;
   $('#ver').textContent = `v${state.version}`;
-  $('#meta').textContent = `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
+  const m = state.mobile;
+  document.querySelectorAll('[data-pc]').forEach(x => x.textContent = PC());
+  $('#bgpanel').hidden = !m; if (m) { $('#bg').setAttribute('aria-pressed', m.background); $('#bg').textContent = m.background ? '已開啟' : '已關閉'; }
+  $('#meta').textContent = `${m ? `${m.net ?? '沒有網路'}　` : ''}${m && state.gateway?.ok !== false ? '' : `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　`}更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
   renderFaults(); renderSpecs(); renderDnsMap(); renderRoutes(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderRegions(); paintCables();
 }
 
@@ -57,6 +60,7 @@ function renderFaults() {
 }
 
 // ---------- 流量 ----------
+const PC = () => state?.mobile ? '這支手機' : '這台電腦';
 const size = v => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (v >= 1000 && i < 4) { v /= 1000; i++; } return `${v >= 100 || !i ? Math.round(v) : v.toFixed(1)} ${u[i]}`; };
 const bits = v => v >= 1e12 ? `${(v / 1e12).toFixed(2)} Tbps` : `${Math.round(v / 1e9)} Gbps`;
 function renderTraffic() {
@@ -64,7 +68,7 @@ function renderTraffic() {
   const top = Math.max(1, ...(pc?.recent ?? []).flat()), line = k => pc.recent.map((v, i) => `${(60 - pc.recent.length + i) * 2},${(27 - v[k] / top * 25).toFixed(1)}`).join(' ');
   const start = pc && new Date(pc.from), since = start && (start.getHours() || start.getMinutes() > 1) ? `（${start.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })} 起）` : '';
   const row = (name, big, note, extra = '') => `<div class="tf"><strong>${name}</strong><span class="big">${big}</span><span class="muted" title="${esc(note)}">${esc(note)}</span>${extra}</div>`;
-  $('#traffic').innerHTML = row('這台電腦', r ? `↓ ${size(r.rx)}/秒　↑ ${size(r.tx)}/秒` : pc ? '量測中' : '讀取不到網路介面', pc ? `今天${since}下載 ${size(pc.rx)}，上傳 ${size(pc.tx)}；含區域網路與遠端桌面` : '',
+  $('#traffic').innerHTML = row(PC(), r ? `↓ ${size(r.rx)}/秒　↑ ${size(r.tx)}/秒` : pc ? '量測中' : '讀取不到網路介面', pc ? `今天${since}下載 ${size(pc.rx)}，上傳 ${size(pc.tx)}；${state.mobile ? '所有 App 合計，只在監測期間累計' : '含區域網路與遠端桌面'}` : '',
       pc?.recent.length > 1 ? `<svg viewBox="0 0 120 28" preserveAspectRatio="none" role="img" aria-label="最近十分鐘的下載與上傳"><polyline class="l l0" points="${line(0)}"/><polyline class="l l1" points="${line(1)}"/></svg>` : '')
     + row('台灣 TPIX 交換量', x ? `${bits(x.now)}　約 ${size(x.now / 8)}/秒` : tpixError ? '更新失敗' : '讀取中', x ? `不是海纜流量；24 小時平均 ${bits(x.avg)}，最高 ${bits(x.max)}；${old ? '資料停在' : '更新於'} ${when(x.at)}` : tpixError ?? '', x ? `<a href="${esc(x.page)}" target="_blank" rel="noopener">來源</a>` : '');
 }
@@ -125,7 +129,7 @@ function renderServices() {
 function serviceDetail(id) {
   const s = state.services.find(x => x.id === id), l = s.last, max = l ? Math.max(1, l.dns ?? 0, l.tcp ?? 0, l.tls ?? 0, l.ttfb ?? 0) : 1, o = s.official;
   const LV2 = { none: '沒有通報問題', minor: '局部問題', major: '重大障礙', unknown: '無法取得' };
-  $('#tracebody').innerHTML = `<h2 class="wl">${logo(s)}${esc(s.name)}</h2><p>${badge(s.state, esc(s.label))}</p><p class="sub">從這台電腦實測</p>${l ? `<p class="note">${esc(s.host)}，${when(l.at)}${l.status ? `，HTTP ${l.status}${l.status >= 400 && l.status < 500 ? '（拒絕自動程式，但伺服器有回應）' : ''}` : ''}</p>${l.err ? `<p class="err">${esc(l.err)}</p>` : ''}${[['DNS 解析', l.dns], ['建立連線', l.tcp], ['加密交握', l.tls], ['等待回應', l.ttfb]].map(([n, v]) => `<div class="stage"><span>${n}</span>${v == null ? '<span class="muted">未完成</span><span></span>' : `<i style="width:${v / max * 100}%"></i><span class="num">${ms(v)}</span>`}</div>`).join('')}` : '<p class="note">尚無資料。</p>'}
+  $('#tracebody').innerHTML = `<h2 class="wl">${logo(s)}${esc(s.name)}</h2><p>${badge(s.state, esc(s.label))}</p><p class="sub">從${PC()}實測</p>${l ? `<p class="note">${esc(s.host)}，${when(l.at)}${l.status ? `，HTTP ${l.status}${l.status >= 400 && l.status < 500 ? '（拒絕自動程式，但伺服器有回應）' : ''}` : ''}</p>${l.err ? `<p class="err">${esc(l.err)}</p>` : ''}${[['DNS 解析', l.dns], ['建立連線', l.tcp], ['加密交握', l.tls], ['等待回應', l.ttfb]].map(([n, v]) => `<div class="stage"><span>${n}</span>${v == null ? '<span class="muted">未完成</span><span></span>' : `<i style="width:${v / max * 100}%"></i><span class="num">${ms(v)}</span>`}</div>`).join('')}` : '<p class="note">尚無資料。</p>'}
     <p class="sub">官方公告</p>${s.officialUrl ? `<p>${o ? LV2[o.level] : '尚未取得'}${o?.error ? `（${esc(o.error)}）` : ''}${s.scope ? `<br><span class="muted">只涵蓋${esc(s.scope)}，不含一般使用者的 App</span>` : ''}</p>${o?.items?.length ? `<ul>${o.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}<p><a href="${esc(s.officialUrl)}" target="_blank" rel="noopener">開啟官方狀態頁</a></p>` : '<p class="note">這項服務沒有可自動讀取的官方狀態，只能靠實測判斷。</p>'}
     <p class="note">實測只看首頁有沒有回應。若這裡正常但 App 不能用，可能是登入或傳訊息等內部功能的問題。</p>`;
   $('#trace').showModal();
@@ -218,12 +222,12 @@ function hopsHtml(s, r, end, alive) {
     hops.push(`<li class="${h.end ? 'end' : ''}"><span class="row"><span class="org">${h.local ? '<b>自家或電信商內部網路</b>' : `${logo(h.end ? s : { icon: h.icon, name: h.org ?? '?' })}<b>${esc(h.end ? s.name : h.org ?? '未知業者')}</b>`}${where ? ` ${esc(where)}` : ''}</span><span class="num">${h.ms == null ? '—' : ms(h.ms)}</span></span><span class="muted">${esc(h.host && !h.local ? h.host : h.ip)}</span></li>`);
   }
   if (!r.reached) hops.push(`<li class="gap">之後的節點不回應</li><li class="end"><span class="row"><span class="org">${logo(s)}<b>${esc(s.name)}</b>${r.place ? ` ${esc(r.place.name)}` : ''}</span><span class="num">${end != null ? ms(end) : '—'}</span></span><span class="muted">${esc(r.ip)}${alive ? '，不回應追蹤，但連得上' : '，連不上'}</span></li>`);
-  return `<ol class="hops"><li><b>這台電腦</b></li>${hops.join('')}</ol><p class="note">${when(r.at)} 追蹤。「—」表示該節點不回應延遲量測，不代表故障；中間節點比後面慢也屬正常。</p>`;
+  return `<ol class="hops"><li><b>${PC()}</b></li>${hops.join('')}</ol><p class="note">${when(r.at)} 追蹤。「—」表示該節點不回應延遲量測，不代表故障；中間節點比後面慢也屬正常。</p>`;
 }
 function renderSvcPath() {
   const box = $('#svcpath'), s = state.services.find(x => x.id === svcSel), top = box.scrollTop, a = document.activeElement, key = box.contains(a) ? ['svcgo', 'act'].find(k => a.dataset[k]) : null, sel = key && `[data-${key}="${a.dataset[key]}"]`;
   const pick = `<div class="picks">${state.services.map(x => `<button data-svcgo="${x.id}" title="${esc(x.name)}" aria-label="${esc(x.name)}" aria-pressed="${x.id === svcSel}">${logo(x)}</button>`).join('')}</div>`;
-  let body = '<p class="note">選一個服務，查看從這台電腦到它的實際路徑。</p>';
+  let body = `<p class="note">選一個服務，查看從${PC()}到它的實際路徑。</p>`;
   if (s) {
     const r = svcRes;
     body = `<h2 class="wl">${logo(s)}${esc(s.name)}</h2><p>${badge(s.state, esc(s.label))}</p>${svcErr ? `<p class="err">${esc(svcErr)}</p>` : !r ? '<p class="note">正在追蹤到目的地的每個節點，約需 5 到 15 秒。</p>' : `<p class="site">${r.place ? `由${esc(r.place.name)}的機房服務` : '業者沒有標示機房位置'}${r.connected ? '' : '；目前連不上，以下是封包能走到的地方'}</p><p class="segs">${segHtml(r.segments)}</p>${hopsHtml(s, r, s.last?.tcp, r.connected)}${cableHtml(r.cables, true)}`}
@@ -323,7 +327,7 @@ function renderBlocking() {
   $('#blkhead').textContent = !b.at ? 'DNS 封鎖：首次檢查中' : bad.length ? `遭 DNS 封鎖：${bad.map(p => p.name).join('、')}` : 'DNS 封鎖：共用平台都沒有被封鎖';
   $('#platforms').innerHTML = b.platforms.map(p => `<div class="pf">${icon(ST[p.state][0])}${logo(p)}<strong>${esc(p.name)}</strong><span>${esc(p.domain)}${p.state === 'down' ? `<br>${p.by.length ? `${esc(p.by.join('、'))}封鎖中` : '封鎖似乎已解除，確認中'}，${when(p.since)} 起` : p.state === 'learning' ? '<br>DNS 沒有回應' : ''}</span></div>`).join('');
   const l = b.list, ym = s => `${+s.slice(0, 3) + 1911} 年 ${+s.slice(3)} 月`;
-  $('#blklist').innerHTML = (b.listSrc.error ? `<p class="err">無法更新：${esc(b.listSrc.error)}</p>` : '') + (l ? `<p>${ym(l.first)}到 ${ym(l.last)}共 <strong>${l.total.toLocaleString()}</strong> 筆，最近一個月 ${l.lastCount.toLocaleString()} 筆。</p>${l.shared.length ? `<p class="err">清單中包含整個共用平台：${esc(l.shared.join('、'))}</p>` : ''}<p class="note">只包含涉詐網站，其他法源的封鎖不在內。取得於 ${when(b.listSrc.ts)}，<a href="https://data.gov.tw/dataset/176455" target="_blank" rel="noopener">政府資料開放平臺</a>。</p>` : '<p class="note">尚未取得清單。</p>');
+  $('#blklist').innerHTML = (b.listSrc.error ? `<p class="err">無法更新：${esc(b.listSrc.error)}</p>` : '') + (l ? `<p>${ym(l.first)}到 ${ym(l.last)}共 <strong>${l.total.toLocaleString()}</strong> 筆，最近一個月 ${l.lastCount.toLocaleString()} 筆。</p>${l.shared.length ? `<p class="err">清單中包含整個共用平台：${esc(l.shared.join('、'))}</p>` : ''}<p class="note">只包含涉詐網站，其他法源的封鎖不在內。取得於 ${when(b.listSrc.ts)}，<a href="https://data.gov.tw/dataset/176455" target="_blank" rel="noopener">政府資料開放平臺</a>。</p>` : `<p class="note">尚未取得清單。${state.mobile?.metered ? '清單約 12 MB，使用行動數據時不自動下載，連上 Wi-Fi 後才會取得。' : ''}</p>`);
 }
 const RES = { blocked: ['critical', '封鎖'], ok: ['good', '正常'], empty: ['learning', '沒有位址'], nx: ['learning', '不存在'], fail: ['learning', '沒有回應'] };
 $('#blkform').addEventListener('submit', async e => {
@@ -337,6 +341,7 @@ $('#blkform').addEventListener('submit', async e => {
   } catch (x) { out.innerHTML = `<p class="err">${esc(x.message)}</p>`; } finally { btn.disabled = false; }
 });
 
+$('#bg').addEventListener('click', async () => { const on = !state.mobile.background; try { await api(`/app/background?on=${+on}`, { method: 'POST' }); } catch { return; } setTimeout(loadState, 400); });
 function renderSide() {
   $('#ioda').innerHTML = srcErr('ioda') + (state.ioda?.map(s => `<div class="sig"><span>${esc(s.name)}</span>${badge(s.state, s.state === 'ok' ? '正常' : s.state === 'learning' ? '無資料' : '低於平時')}<strong>${s.value?.toLocaleString() ?? '無'}</strong><span class="muted">${s.ratio ? `24 小時中位數的 ${(s.ratio * 100).toFixed(1)}%` : ''}</span><span class="note" style="margin:0">量測於 ${when(s.at)}</span></div>`).join('') ?? '<p class="note">尚未取得資料。</p>');
   $('#evlist').innerHTML = state.events.map(e => `<div class="ev">${icon(e.level)}<div><time>${when(e.ts)}</time><br><strong>${esc(e.title)}</strong><br>${esc(e.detail)}</div></div>`).join('') || '<p class="note">尚無事件。狀態改變、海纜新增障礙或修復日期變更時會記錄在這裡。</p>';

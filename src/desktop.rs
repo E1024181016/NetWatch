@@ -1,7 +1,7 @@
 //! 視窗、系統匣與 Windows 通知
 use crate::db::Db;
 use crate::engine::{Engine, Note};
-use crate::{http, log, App};
+use crate::{log, serve, App};
 use std::ptr::{null, null_mut};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -201,7 +201,7 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
     let _ = PROXY.set(el.create_proxy());
     let engine = Engine::new(app.cfg, db, |n| send(Ev::Note(n)));
     engine.start();
-    let url = format!("http://127.0.0.1:{}/", http::serve(engine.clone(), true)?);
+    let url = format!("http://127.0.0.1:{}/", serve::serve(engine.clone(), true)?);
     log!("NetWatch v{} 執行中：{url}", env!("CARGO_PKG_VERSION"));
     if let Some(h) = SHOW.get().copied() { std::thread::spawn(move || loop { if unsafe { WaitForSingleObject(h as _, INFINITE) } != 0 { return; } send(Ev::Show); }); }
 
@@ -232,7 +232,7 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
             Event::UserEvent(Ev::Quit) => {
                 if let Some(v) = view.take() { remember(&engine, &v.win); }
                 tray = None;
-                engine.stop();
+                engine.save();
                 *cf = ControlFlow::Exit;
             }
             _ => {}

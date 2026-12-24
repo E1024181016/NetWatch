@@ -148,12 +148,12 @@ pub fn dns_query(server: &str, name: &str) -> Reply { dns_ask(server, name, A, 1
 
 /// 依序詢問系統 DNS 與公用 DNS，直到有明確答案；全部沒回應才回傳 None
 pub fn lookup(name: &str, typ: u16) -> Option<Answer> {
-    let mut servers = crate::win::system_resolvers();
+    let mut servers = crate::os::system_resolvers();
     for s in ["168.95.1.1", "8.8.8.8"] { if !servers.iter().any(|x| x == s) { servers.push(s.into()); } }
     servers.iter().map(|s| dns_ask(s, name, typ, 1, true)).find(|r| r.status == "NOERROR" || r.status == "NXDOMAIN").map(|r| r.ans)
 }
 pub fn resolve_host(host: &str) -> Option<String> {
-    let mut servers = crate::win::system_resolvers();
+    let mut servers = crate::os::system_resolvers();
     servers.truncate(2);
     servers.extend(["168.95.1.1".into(), "8.8.8.8".into()]);
     servers.iter().find_map(|s| dns_query(s, host).ans.a.first().map(|x| x.to_string()))

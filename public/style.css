@@ -44,6 +44,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--glow);outline-offse
 a{color:var(--glow)}
 #map{position:relative;height:clamp(300px,calc(100vh - 382px),900px);overflow:hidden;background:radial-gradient(closest-side,#07192a,transparent)}
 #map canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}#map canvas:active{cursor:grabbing}
+@media(pointer:coarse){#map canvas{touch-action:pan-y}}
 #zoom{position:absolute;right:10px;bottom:10px;display:grid;border:1px solid var(--border);background:var(--surface)}#zoom button{width:36px;height:36px;font-size:18px}#zoom button:hover{background:rgba(76,201,255,.14)}#zoom button+button{border-top:1px solid var(--border)}
 .legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--ink2);margin-top:8px}.legend span{display:inline-flex;align-items:center;gap:6px}
 .ln{width:18px;height:0;border-top:3px solid}.ln.ok{border-color:#3aa8ff}.k1{border-color:var(--s1)}.k2{border-color:var(--s2)}.k3{border-color:var(--s3)}.ln.partial{border-color:var(--warning)}.ln.cut{border-color:var(--critical)}.ln.plan{border-top:2px dashed var(--ink2)}
@@ -95,5 +96,5 @@ footer{padding-bottom:32px}
 @media(max-width:960px){.mapsec,.two{grid-template-columns:minmax(0,1fr)}.side{height:auto;min-height:0}#glance{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1200px){#map{height:clamp(300px,calc(100vh - 420px),900px)}}
 @media(max-width:960px){header{grid-template-columns:minmax(0,1fr) auto}#meta{grid-column:2}#verdict{grid-column:1/-1;grid-row:2}#map{height:460px}#traffic{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:480px){.tf svg{width:90px}header,main{padding-inline:12px}#regions,#svclist{grid-template-columns:minmax(0,1fr)}#map{height:360px}#verdict p{display:none}#nav a{padding:8px 12px;font-size:15px}#glance{gap:8px}#glance a{padding:5px 10px}#meta{font-size:11.5px}.top>span{white-space:normal}}
+@media(max-width:480px){.tf svg{width:90px}header,main{padding-inline:12px}#regions,#svclist{grid-template-columns:minmax(0,1fr)}#map{height:360px}#verdict p{display:none}#nav a{padding:8px 12px;font-size:15px}#glance{gap:8px}#glance a{padding:5px 10px}#meta{font-size:11.5px}#meta{white-space:normal;text-align:right}header{grid-template-columns:auto minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){body::before{transition:none}}

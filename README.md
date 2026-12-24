@@ -2,7 +2,7 @@
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：2.0.1，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：2.1.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
 - 直接使用：到 [Releases](https://github.com/E1024181016/NetWatch/releases) 下載 `NetWatch-版本.exe`，雙擊即可，不需安裝其他軟體（Windows 10／11 64 位元；畫面使用系統內建的 WebView2，沒有時改用瀏覽器開啟）。設定與監測資料存於 `%LOCALAPPDATA%\NetWatch`，要移除時結束監測後刪除該資料夾與 EXE 即可（另有一筆通知名稱登記在 `HKCU\Software\Classes\AppUserModelId\NetWatch.App`，可一併刪除）
 - 從原始碼編譯：安裝 Rust 與 Visual Studio C++ 建置工具，結束 NetWatch 後執行 `desktop\build.bat`，會在本資料夾產生 `NetWatch.exe`；旁邊有 `config.json` 時，設定與資料都放在本資料夾
@@ -13,6 +13,16 @@
 - 畫面分為總覽、服務障礙、區域延遲、DNS、事件五頁；分頁上的數字是異常項目數，事件頁則是未讀數
 - 記錄檔：`data\netwatch.log`，超過 1 MB 時換新檔並保留前一份
 - 測試：`cargo test`；地球儀的海纜區段計算另用 `node --test`
+
+## Android 版
+
+- 需求：Android 8.0 以上，64 位元（arm64 或 x86_64）。安裝 `NetWatch-版本.apk` 時，需允許該來源安裝應用程式
+- 監測在手機上獨立進行，不會連到你的電腦；開啟 App 時的檢查頻率與電腦版相同
+- 背景監測在「事件」頁開啟，預設關閉。開啟後會有一則常駐通知顯示目前狀態，可從通知直接結束；重新開機後要開啟一次 App 才會恢復
+- 使用行動數據時，背景檢查略過服務與封鎖項目，也不自動下載約 12 MB 的停止解析清單
+- 部分手機廠牌會自行關閉背景程式，若通知停止更新，請在系統的電池設定中將 NetWatch 設為不受限制
+- 編譯：Rust 加上 `aarch64-linux-android`、`x86_64-linux-android` 目標與 Android SDK、NDK、JDK，執行 `android\build.ps1`（預設使用 Unity 內附的工具，可用環境變數 `ANDROID_TOOLS` 指定），APK 產生於 `dist\`
+- 首次編譯會產生簽章金鑰 `android\netwatch.jks` 與密碼檔 `android\netwatch.pass`，不會進版本庫。請自行備份，遺失後新版無法覆蓋安裝舊版
 
 ## 監測內容
 
