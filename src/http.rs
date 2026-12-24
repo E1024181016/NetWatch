@@ -34,7 +34,7 @@ pub fn handle(e: &Engine, post: bool, url: &str) -> Reply {
             if n >= 3 { return err(429, "查詢太頻繁，請稍候"); }
             json_out(200, &e.check_domain(&d))
         }
-        (true, "/api/svcpath") => e.service_path(&q("id").unwrap_or_default(), q("fresh").is_some()).map_or_else(|| err(404, "找不到目的地"), |v| json_out(200, &v)),
+        (true, "/api/svcpath") => e.service_path(&match q("target") { Some(t) => match crate::routes::clean_target(&t) { Ok(t) => format!("ip:{t}"), Err(x) => return err(400, x) }, None => q("id").filter(|i| !i.starts_with("ip:")).unwrap_or_default() }, q("fresh").is_some()).map_or_else(|| err(404, "找不到目的地"), |v| json_out(200, &v)),
         (true, "/api/trace") => {
             if TRACING.swap(true, Ordering::SeqCst) { return err(429, "已有路由追蹤進行中，請稍候"); }
             let _d = Done(|| TRACING.store(false, Ordering::SeqCst));

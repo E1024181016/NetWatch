@@ -107,6 +107,20 @@ pub fn lookup_hop(ip: &str) -> Option<HopInfo> {
     let name = match asn { Some(a) if org_of_asn(asn).is_none() => probes::lookup(&format!("AS{a}.asn.cymru.com"), probes::TXT).and_then(|x| Some(x.txt.first()?.split('|').nth(4)?.trim().to_string())), _ => None };
     Some(HopInfo { asn, org: org_of(asn, name.as_deref(), host.as_deref()), host, ts: now() })
 }
+/// 使用者輸入的追蹤目的地：IPv4、網域或網址，回傳整理後的位址或網域
+pub fn clean_target(input: &str) -> Result<String, &'static str> {
+    const BAD: &str = "請輸入正確的 IP 或網域，例如 8.8.8.8 或 example.com";
+    let s = input.trim();
+    if s.trim_matches(['[', ']']).parse::<std::net::Ipv6Addr>().is_ok() || s.contains("://[") || s.starts_with('[') { return Err("目前只支援 IPv4 位址"); }
+    // 自行取出主機部分；網址解析器會把「8.8」補成 8.0.0.8，容易追錯對象
+    let host = s.split_once("://").map_or(s, |x| x.1).split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.split_once(':').map_or(host, |x| x.0);
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        let first = ip.octets()[0];
+        return if first == 0 || first >= 224 || ip.is_loopback() { Err("這個位址無法追蹤") } else { Ok(ip.to_string()) };
+    }
+    crate::blocking::clean_domain(s).ok_or(BAD)
+}
 pub fn is_public(ip: &str) -> bool { !is_bogon(ip) }
 
 // ---------- 摘要與改道判斷 ----------
@@ -175,6 +189,11 @@ pub fn describe(sig: &[String]) -> String {
 mod tests {
     use super::*;
     fn at(h: Option<&str>, a: Option<u32>) -> Option<String> { locate(h, a).and_then(|p| p.city.or(p.cc)) }
+    #[test]
+    fn targets() {
+        for (x, y) in [(" 8.8.8.8 ", "8.8.8.8"), ("https://1.1.1.1/dns?x=1", "1.1.1.1"), ("9.9.9.9:443", "9.9.9.9"), ("192.168.1.1", "192.168.1.1"), ("https://Example.com/a", "example.com")] { assert_eq!(clean_target(x).as_deref(), Ok(y), "{x}"); }
+        for x in ["", "8.8", "1234", "8.8.8.256", "0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255", "2001:4860:4860::8888", "[::1]", "http://[::1]/", "a b", "8.8.8.8;calc", "-x"] { assert!(clean_target(x).is_err(), "{x}"); }
+    }
     #[test]
     fn hostnames() {
         for (h, want) in [("ae-11.a03.tokyjp05.jp.bb.gin.ntt.net", "東京"), ("ce-3-5-3.a01.tokyjp09.jp.ce.gin.ntt.net", "東京"), ("ae-6.r24.sngpsi07.sg.bb.gin.ntt.net", "新加坡"), ("ae-19.a01.chwahk03.hk.bb.gin.ntt.net", "香港"),

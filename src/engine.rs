@@ -277,7 +277,7 @@ impl Engine {
             Hop { ttl: *ttl, ip: h.clone(), org: if h == ip && owner.is_some() { owner.map(Into::into) } else { i.org }, city: i.place.city, cc: i.place.cc, at: i.place.at, host: i.host }
         });
         let public: Vec<Hop> = hops.iter().filter(|h| routes::is_public(&h.ip)).cloned().collect();
-        if public.is_empty() { return None; }
+        if public.is_empty() && (hops.is_empty() || routes::is_public(ip)) { return None; } // 目的地在區網內時，本來就不會有公開節點
         let (segments, sig) = routes::summarize(&public);
         Some(Path { ip: ip.into(), reached: r.reached, max: hops.last()?.ttl.saturating_add(4).min(30), hops, segments, sig })
     }
@@ -375,7 +375,8 @@ impl Engine {
     pub fn service_path(&self, id: &str, fresh: bool) -> Option<Value> {
         let dns = id.strip_prefix("dns:").and_then(|d| self.ext_dns().into_iter().find(|r| r.id == d));
         let svc = self.cfg.services.iter().find(|s| s.id == id);
-        if dns.is_none() && svc.is_none() { return None; }
+        let target = id.strip_prefix("ip:");
+        if dns.is_none() && svc.is_none() && target.is_none() { return None; }
         let asked = now();
         *lock(&self.svc_want) = id.into();
         let cached = |after: i64| lock(&self.svc_cache).get(id).filter(|v| v["at"].as_i64().unwrap_or(0) >= after).cloned();
@@ -386,7 +387,7 @@ impl Engine {
                 let _one = lock(&self.svc_run);
                 if let Some(r) = cached(asked) { r }
                 else if *lock(&self.svc_want) != id { json!({ "id": id, "error": "已改為追蹤其他目的地，請重新追蹤" }) }
-                else { let r = self.trace_to(id, dns.as_ref(), svc.map(|s| (s.host.as_str(), s.path.as_deref().unwrap_or("/")))); lock(&self.svc_cache).insert(id.into(), r.clone()); r }
+                else { let r = self.trace_to(id, dns.as_ref(), svc.map(|s| (s.host.as_str(), s.path.as_deref().unwrap_or("/"))), target); let mut c = lock(&self.svc_cache); c.retain(|_, v| now() - v["at"].as_i64().unwrap_or(0) < 300_000); c.insert(id.into(), r.clone()); r }
             }
         };
         if r.get("error").is_none() {
@@ -396,24 +397,26 @@ impl Engine {
         }
         Some(r)
     }
-    fn trace_to(&self, id: &str, dns: Option<&Resolver>, svc: Option<(&str, &str)>) -> Value {
-        let host = svc.map(|s| s.0);
+    fn trace_to(&self, id: &str, dns: Option<&Resolver>, svc: Option<(&str, &str)>, target: Option<&str>) -> Value {
+        let host = svc.map(|s| s.0).or(target);
         let fail = |e: &str| json!({ "id": id, "at": now(), "host": host, "error": e });
         let v = svc.map(|(h, p)| services::visit(h, p, secs(6), true)).unwrap_or_default();
-        let Some(ip) = dns.map_or(v.ip, |r| self.resolver_ip(r)) else { return fail("查不到位址，可能是 DNS 或本機網路有問題") };
+        let Some(ip) = (if let Some(t) = target { if t.parse::<std::net::Ipv4Addr>().is_ok() { Some(t.to_string()) } else { probes::resolve_host(t) } } else { dns.map_or(v.ip, |r| self.resolver_ip(r)) }) else { return fail("查不到位址，可能是 DNS 或本機網路有問題") };
         if ip == blocking::BLOCK_IP.to_string() { return fail("網域遭 DNS 封鎖，沒有連到真正的服務"); }
         let (p, own, at) = std::thread::scope(|s| {
             let (o, d) = (s.spawn(|| self.hop_info(&ip)), s.spawn(|| dns.and_then(|r| self.dns_site(r))));
             (self.trace_path(&ip, 30, dns.and_then(|r| r.org.as_deref()), 4), o.join().unwrap_or_default(), d.join().ok().flatten())
         });
-        let Some(p) = p else { return fail("沒有任何節點回應，請確認網路連線") };
+        let Some(p) = p else { return fail(if routes::is_public(&ip) { "沒有任何節點回應，請確認網路連線" } else { "區網內的這個位址沒有回應，可能不存在、關機或擋下追蹤" }) };
         let rtt = par(&p.hops, |h| routes::ping_ms(&h.ip));
+        // 自行輸入的目的地沒有網頁檢查可參考，不回應追蹤時改試常見連接埠
+        let connected = if target.is_some() { p.reached || par(&[443, 80, 53, 22], |x| probes::tcp_connect(&ip, *x).is_some()).contains(&true) } else { v.responded };
         let own_site = || own.place.cc.is_some().then(|| dnspath::Site { code: None, city: own.place.city.clone(), cc: own.place.cc.clone(), at: own.place.at });
         let site = if dns.is_some() { at.filter(|s| s.cc.is_some()) } else { dnspath::edge_site(&v.headers, own.host.as_deref()).or_else(own_site) };
         let place = site.map(|s| json!({ "name": s.place().name().or(s.code), "cc": s.cc, "at": s.at }));
         let hops: Vec<_> = p.hops.iter().zip(rtt).map(|(h, ms)| json!({ "ttl": h.ttl, "ip": h.ip, "host": h.host, "org": h.org, "icon": logo(h.org.as_deref().and_then(|o| get(T::ORG_ICON, o))),
             "place": routes::Place { city: h.city.clone(), cc: h.cc.clone(), at: None }.name(), "cc": h.cc, "at": h.at, "ms": ms, "local": !routes::is_public(&h.ip), "end": h.ip == ip })).collect();
-        json!({ "id": id, "at": now(), "host": host, "ip": p.ip, "connected": v.responded, "reached": p.reached, "segments": seg_view(&p.segments), "place": place, "org": own.org, "icon": logo(own.org.as_deref().and_then(|o| get(T::ORG_ICON, o))), "hops": hops })
+        json!({ "id": id, "at": now(), "host": host, "ip": p.ip, "connected": connected, "reached": p.reached, "segments": seg_view(&p.segments), "place": place, "org": own.org, "icon": logo(own.org.as_deref().and_then(|o| get(T::ORG_ICON, o))), "hops": hops })
     }
 
     // ---------- 流量 ----------

@@ -79,7 +79,7 @@ a{color:var(--glow)}
 .b0{fill:#1d6b52}.b1{fill:var(--warning)}.b2{fill:var(--critical)}.bn{fill:var(--grid)}
 .stage{display:grid;grid-template-columns:90px 1fr 70px;gap:10px;align-items:center;font-size:14px;margin:6px 0}.stage i{display:block;height:8px;background:var(--s1);border-radius:0 4px 4px 0;min-width:2px}
 #platforms{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.pf{display:grid;grid-template-columns:18px 22px minmax(0,1fr);gap:0 10px;align-items:center;padding:9px 0;border-top:1px solid var(--grid)}.pf span:last-child{grid-column:3;font-size:13px;color:var(--ink2);overflow-wrap:anywhere}.pf.nolg{grid-template-columns:18px minmax(0,1fr)}.pf.nolg span:last-child{grid-column:2}
-#blkform{display:flex;gap:8px;margin:12px 0}#blkq{flex:1;min-width:0;padding:9px 12px;font:inherit;color:var(--ink);background:var(--plane);border:1px solid var(--axis)}#blkq:focus{outline:2px solid var(--glow);outline-offset:0}#blkform button{padding:0 18px;border:1px solid var(--glow);color:var(--glow)}#blkform button:hover{background:rgba(76,201,255,.12)}#blkform button:disabled{opacity:.5}
+:is(#blkform,#ipform){display:flex;gap:8px;margin:12px 0}:is(#blkq,#ipq){flex:1;min-width:0;padding:9px 12px;font:inherit;color:var(--ink);background:var(--plane);border:1px solid var(--axis)}:is(#blkq,#ipq):focus{outline:2px solid var(--glow);outline-offset:0}:is(#blkform,#ipform) button{padding:0 18px;border:1px solid var(--glow);color:var(--glow)}:is(#blkform,#ipform) button:hover{background:rgba(76,201,255,.12)}:is(#blkform,#ipform) button:disabled{opacity:.5}
 .two .panel{margin:0}
 .two{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}
 .scroll{overflow-x:auto}
@@ -151,3 +151,5 @@ footer{padding-bottom:32px}
 @keyframes boot{from{opacity:0;transform:translateY(16px)}}
 :root[data-motion=off] *,:root[data-motion=off] ::before,:root[data-motion=off] ::after{animation:none!important;transition:none!important}
 @media(max-width:480px){[data-style=holo] .top strong{letter-spacing:.08em}}
+#ipform{margin-top:0}
+.hops .no{min-width:1.5em;color:var(--ink2);font-size:13px;font-variant-numeric:tabular-nums}
