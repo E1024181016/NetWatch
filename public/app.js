@@ -135,6 +135,7 @@ function renderRoutes() {
 }
 function drawRoute(fly) {
   if (!globe) return;
+  globe.showCables(side !== 'dnsmap');
   if (side === 'dnsmap') return drawDns(fly);
   const x = side === 'routes' && picked && state.routes?.[picked];
   if (!x) return globe.setRoutes(null);
@@ -150,25 +151,24 @@ const dnsState = id => state.dns.find(d => d.id === id);
 function renderDnsMap() {
   const box = $('#dnsmap'), list = state.dnsPaths ?? [], done = list.filter(d => d.at), focus = document.activeElement?.dataset?.dnsp, top = box.scrollTop;
   const home = done.filter(d => d.cables.via === 'tw').length, away = done.filter(d => d.cables.via && d.cables.via !== 'tw').length;
-  box.innerHTML = `<h2>${!done.length ? '對外 DNS：首次追蹤中' : `${home} 台在台灣境內，${away} 台要出國${done.length > home + away ? `，${done.length - home - away} 台無法確認` : ''}`}</h2><p class="note">${done.length < list.length && done.length ? `已完成 ${done.length}／${list.length}。` : ''}同一個 DNS 位址在世界各地都有機房，這裡顯示你實際連到的那一個，由業者自己回報。點選可查看路徑與可能的海纜。</p>${done.map(d => {
+  box.innerHTML = `<h2>${!done.length ? '對外 DNS：首次追蹤中' : `${home} 台在台灣境內，${away} 台要出國${done.length > home + away ? `，${done.length - home - away} 台無法確認` : ''}`}</h2><p class="note">${done.length < list.length && done.length ? `已完成 ${done.length}／${list.length}。` : ''}同一個 DNS 位址在世界各地都有機房，這裡顯示你實際連到的那一個，由業者自己回報。點選可單獨查看路徑。</p>${done.map(d => {
     const s = dnsState(d.id), open = pickedDns === d.id;
     return `<button class="route" data-dnsp="${d.id}" aria-pressed="${open}"><span class="row"><strong class="wl">${logo(d)}${esc(d.name)}</strong><span class="muted">${d.pending ? '疑似換機房，複查中' : s?.ms != null ? ms(s.ms) : ''}</span></span>
       <span class="site">${s && s.state !== 'ok' && s.state !== 'learning' ? badge(s.state) + ' ' : ''}${d.place?.name ? `${esc(d.place.name)}機房` : '業者沒有提供機房位置'}</span>
-      <span class="segs" style="display:block">${segHtml(d.segments)}</span>${cableHtml(d.cables, open)}</button>`;
+      <span class="segs" style="display:block">${segHtml(d.segments)}</span>${open ? cableHtml(d.cables, true) : ''}</button>`;
   }).join('')}`;
   box.scrollTop = top; if (focus) box.querySelector(`[data-dnsp="${focus}"]`)?.focus({ preventScroll: true });
 }
 function drawDns(fly) {
-  const list = (state.dnsPaths ?? []).filter(d => d.at && (!pickedDns || d.id === pickedDns)), cables = new Set();
+  const list = (state.dnsPaths ?? []).filter(d => d.at && (!pickedDns || d.id === pickedDns));
   const routes = list.map(d => {
-    for (const id of [...d.cables.ok, ...d.cables.cut]) cables.add(id);
     const pts = [{ name: '台灣', at: NODE_AT.tw }];
     for (const p of d.segments.flatMap(s => s.places)) if (p.at && p.cc !== 'tw' && p.name !== pts.at(-1).name) pts.push({ name: p.name, at: p.at });
     if (d.place?.at && d.place.cc !== 'tw' && d.place.name !== pts.at(-1).name) pts.push({ name: d.place.name, at: d.place.at });
     pts[pts.length - 1] = { ...pts.at(-1), icons: d.icon ? [d.icon] : [] };
     return pts;
   });
-  globe.setRoutes(routes, fly, [...cables]);
+  globe.setRoutes(routes, fly);
 }
 $('#dnsmap').addEventListener('click', e => {
   const b = e.target.closest('[data-dnsp]'); if (!b) return;
@@ -184,10 +184,14 @@ $('#routes').addEventListener('click', e => {
 });
 $('#tabs').addEventListener('click', e => {
   const p = e.target.dataset.p; if (!p) return;
-  press($('#tabs'), e.target); side = p;
+  const from = side; press($('#tabs'), e.target); side = p;
+  $('#maptitle').textContent = { faults: '台灣海纜', routes: '對外路由', dnsmap: '對外 DNS' }[p];
+  $('#map canvas').setAttribute('aria-label', p === 'dnsmap' ? '對外 DNS 路徑地球儀，清單見右側' : '連接台灣的海底電纜地球儀，清單見右側');
+  for (const x of document.querySelectorAll('.mapsec [data-m]')) x.hidden = !x.dataset.m.split(' ').includes(p);
   for (const id of ['faults', 'routes', 'dnsmap']) $('#' + id).hidden = id !== p;
   drawRoute(p === 'dnsmap' || (p === 'routes' && !!picked));
   if (p === 'dnsmap') $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
+  else if (from === 'dnsmap' && !(p === 'routes' && picked)) { press($('#views'), $('#views [data-v=asia]')); globe?.fly('asia'); }
 });
 
 function renderDns() {

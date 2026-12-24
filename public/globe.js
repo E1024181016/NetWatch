@@ -60,6 +60,8 @@ export class Globe {
     const rank = { plan: 0, ok: 1, partial: 2, cut: 3 };
     this.order = [...this.mine].sort((a, b) => rank[this.status[a.id] ?? 'ok'] - rank[this.status[b.id] ?? 'ok']);
   }
+  /** 是否顯示海纜；看 DNS 時整層關閉，兩種畫面不混在一起 */
+  showCables(on) { if (this.bare === !on) return; this.bare = !on; this.hot = null; this.dirty = true; }
   setData({ status, faults, nodes }) {
     this.status = status; this.sort();
     this.faults = faults.filter(f => f.at).map(f => ({ ...f, v: vec(f.at) }));
@@ -180,6 +182,7 @@ export class Globe {
       arc(exit, enter0); g.closePath();
     }
     g.fillStyle = C.land; g.fill(); g.strokeStyle = C.coast; g.lineWidth = .8; g.stroke();
+    if (this.bare) return this.labels(g);
     g.strokeStyle = C.other; g.lineWidth = .8; g.beginPath();
     for (const c of this.cables) if (!c.tw) for (const l of c.v) this.path(g, l);
     g.stroke();
@@ -269,7 +272,7 @@ export class Globe {
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height); g.drawImage(this.layer, 0, 0); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (this.hot) { const c = this.mine.find(x => x.id === this.hot); g.beginPath(); for (const l of c.v) this.path(g, l); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     if (this.route) this.drawRoute(g, t, still);
-    if (!still) {
+    if (!still && !this.bare) {
       const speed = Math.min(9, 5 / this.z), gap = Math.max(1.6, 16 / this.z);
       const halo = new Path2D(), core = new Path2D(), W = this.w, H = this.h; // 合併成兩次填色
       for (const f of this.flow) {
@@ -305,6 +308,7 @@ export class Globe {
     const near = (p, r) => p && p[2] > 0 && Math.hypot(p[0] - x, p[1] - y) < r;
     const f = this.spots?.find(s => near(s.p, 12)); if (f) return { fault: f.f };
     const n = this.shown?.find(s => near(s.p, 11)); if (n) return { node: n.n };
+    if (this.bare) return null;
     if (this.z > 3) { const l = this.landings.find(l => near(l.p, 8)); if (l) return { landing: l }; }
     // 海纜的畫面座標只在滑鼠移動時才需要，視角沒變就沿用
     if (this.pxView !== this.view) {

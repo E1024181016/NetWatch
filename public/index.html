@@ -19,14 +19,15 @@
     <div id="glance"></div>
   <section class="mapsec">
     <div class="panel">
-      <div class="head"><h2>台灣海纜</h2>
+      <div class="head"><h2 id="maptitle">台灣海纜</h2>
         <div class="tools"><div class="seg"><button id="motion">動態效果</button></div><div class="seg" id="views"><button data-v="tw">台灣周邊</button><button data-v="asia" aria-pressed="true">亞太</button><button data-v="globe">全球</button></div></div>
       </div>
       <div id="map"><canvas role="img" aria-label="連接台灣的海底電纜地球儀，障礙清單見右側"></canvas><div id="zoom"><button data-z="1.4" aria-label="放大">+</button><button data-z="0.714" aria-label="縮小">−</button></div></div>
       <div class="legend" id="maplegend">
-        <span><i class="ln ok"></i>無通報障礙</span><span><i class="ln partial"></i>有部分受損通報</span><span><i class="ln cut"></i>有斷纜通報</span><span><i class="ln plan"></i>規劃中</span><span><i class="x">✕</i>障礙約略位置</span><span><i class="ln way"></i>路由（亮起的是可能的海纜）</span>
+        <span data-m="faults routes"><i class="ln ok"></i>無通報障礙</span><span data-m="faults routes"><i class="ln partial"></i>有部分受損通報</span><span data-m="faults routes"><i class="ln cut"></i>有斷纜通報</span><span data-m="faults routes"><i class="ln plan"></i>規劃中</span><span data-m="faults routes"><i class="x">✕</i>障礙約略位置</span><span data-m="routes" hidden><i class="ln way"></i>路由（亮起的是可能的海纜）</span><span data-m="dnsmap" hidden><i class="ln way"></i>DNS 查詢路徑</span><span data-m="dnsmap" hidden>圖示標在實際服務你的城市旁</span>
       </div>
-      <p class="note">拖曳可旋轉，Ctrl 加滾輪可縮放。路線為 TeleGeography 示意圖，並非實際鋪設位置；流動光點為視覺效果，不是實際流量。變色代表該系統有障礙通報，不代表全線中斷。障礙位置由官方公布的距離推估。</p>
+      <p class="note" data-m="dnsmap" hidden>拖曳可旋轉，Ctrl 加滾輪可縮放。弧線只表示經過的城市，不是線路的實際位置。沒有提供機房位置的 DNS 標在台灣或最後已知的城市。</p>
+      <p class="note" data-m="faults routes">拖曳可旋轉，Ctrl 加滾輪可縮放。路線為 TeleGeography 示意圖，並非實際鋪設位置；流動光點為視覺效果，不是實際流量。變色代表該系統有障礙通報，不代表全線中斷。障礙位置由官方公布的距離推估。</p>
     </div>
     <div class="panel side">
       <div class="seg tabs" id="tabs"><button data-p="faults" aria-pressed="true">海纜障礙</button><button data-p="routes" aria-pressed="false">對外路由</button><button data-p="dnsmap" aria-pressed="false">對外 DNS</button></div>
