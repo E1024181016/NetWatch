@@ -2,7 +2,7 @@
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：2.1.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：2.2.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
 - 直接使用：到 [Releases](https://github.com/E1024181016/NetWatch/releases) 下載 `NetWatch-版本.exe`，雙擊即可，不需安裝其他軟體（Windows 10／11 64 位元；畫面使用系統內建的 WebView2，沒有時改用瀏覽器開啟）。設定與監測資料存於 `%LOCALAPPDATA%\NetWatch`，要移除時結束監測後刪除該資料夾與 EXE 即可（另有一筆通知名稱登記在 `HKCU\Software\Classes\AppUserModelId\NetWatch.App`，可一併刪除）
 - 從原始碼編譯：安裝 Rust 與 Visual Studio C++ 建置工具，結束 NetWatch 後執行 `desktop\build.bat`，會在本資料夾產生 `NetWatch.exe`；旁邊有 `config.json` 時，設定與資料都放在本資料夾
@@ -11,6 +11,7 @@
 - 瀏覽器模式：執行 `NetWatch.exe --serve`，再開啟 http://127.0.0.1:8787；要停止請結束該程序
 - 打包發行檔：執行 `desktop\pack.ps1`，EXE 與第三方授權清單產生於 `dist\`
 - 畫面分為總覽、服務障礙、區域延遲、DNS、事件五頁；分頁上的數字是異常項目數，事件頁則是未讀數
+- 介面風格：右上角「風格」可切換「經典」（預設）與「全息」，會記住選擇。全息風格動畫較多，覺得耗電或透過遠端桌面使用不順時，可關閉地球上方的「動態效果」
 - 記錄檔：`data\netwatch.log`，超過 1 MB 時換新檔並保留前一份
 - 測試：`cargo test`；地球儀的海纜區段計算另用 `node --test`
 

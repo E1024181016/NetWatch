@@ -24,13 +24,16 @@ function geo(line) {
   return { line, levels, c, far, sin: far >= Math.SQRT2 ? 1 : far * Math.sqrt(1 - far * far / 4) };
 }
 let PX = new Float64Array(8192), PY = new Float64Array(8192), PZ = new Float64Array(8192);
-const C = { land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', glow: '#4cc9ff', ink: '#e4f4fb', bg: '#050d16' };
+const CLASSIC = { land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', glow: '#4cc9ff', ink: '#e4f4fb', bg: '#050d16' };
+// 全息風格：陸地以點陣呈現，海纜與大氣改用青色
+const HOLO = { ...CLASSIC, land: 'rgba(30,120,150,.2)', coast: '#45d9e0', other: 'rgba(120,130,235,.27)', grid: 'rgba(61,240,234,.13)', ok: '#29dfe6', plan: '#8f8fc4', glow: '#3df0ea', bg: '#030817' };
+const C = { ...CLASSIC };
 const LEVEL = { ok: '#35d07f', partial: '#fbb315', degraded: '#f18a59', down: '#ff5558', learning: '#8aa3b3' };
 
 export const VIEWS = { tw: [121, 24.4, 6.2], asia: [122, 17, 1.02], globe: [150, 18, .46] };
 
 export class Globe {
-  constructor(canvas, { land, cables, landings, onHover, motion }) {
+  constructor(canvas, { land, cables, landings, onHover, motion, style }) {
     this.cv = canvas; this.cx = canvas.getContext('2d'); this.layer = document.createElement('canvas'); this.onHover = onHover;
     this.land = land.map(r => { const p = dense(r, 5); return geo(p.map(vec)); });
     this.cables = cables.map(c => ({ ...c, v: c.lines.filter(l => l.length > 1).map(l => geo(dense(l, 1.5).map(vec))) }));
@@ -44,7 +47,7 @@ export class Globe {
     [this.lon, this.lat, this.z] = VIEWS.asia;
     this.still = { matches: !motion };
     this.w = this.h = 0; this.slots = new Map(); this.widths = new Map(); this.sort();
-    this.bind();
+    this.bind(); this.setStyle(style);
     new ResizeObserver(([e]) => { this.w = e.contentRect.width; this.h = e.contentRect.height; this.dirty = true; }).observe(canvas);
     let last = 0;
     const loop = t => {
@@ -76,6 +79,64 @@ export class Globe {
     const from = [this.lon, this.lat, this.z], d = ((lon - from[0] + 540) % 360) - 180;
     if (this.still.matches) { [this.lon, this.lat, this.z] = [lon, lat, z]; this.dirty = true; return; }
     this.anim = { t0: performance.now(), from, d, to: [lon, lat, z] };
+  }
+  setStyle(name) { this.holo = name === 'holo'; Object.assign(C, this.holo ? HOLO : CLASSIC); if (this.holo && !this.dots) this.scatter(); this.dirty = true; }
+  /** 在陸地上平均撒點（費氏螺旋），以縮小的平面地圖判斷是不是陸地 */
+  scatter() {
+    const W = 1440, H = 720, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.beginPath();
+    for (const { line } of this.land) line.forEach((v, i) => { const x = (Math.atan2(v[1], v[0]) / D + 180) * 4, y = (90 - Math.asin(v[2]) / D) * 4; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.fill('evenodd');
+    const px = g.getImageData(0, 0, W, H).data, N = 26000, out = [];
+    for (let i = 0; i < N; i++) {
+      const z = 1 - 2 * (i + .5) / N, lo = (i * 137.50776405) % 360 - 180, r = Math.sqrt(1 - z * z);
+      if (px[(Math.min(H - 1, Math.floor((90 - Math.asin(z) / D) * 4)) * W + Math.min(W - 1, Math.floor((lo + 180) * 4))) * 4 + 3] > 127) out.push(r * Math.cos(lo * D), r * Math.sin(lo * D), z);
+    }
+    this.dots = { levels: TOL.map(() => Float64Array.from(out)) };
+    this.stars = Array.from({ length: 150 }, () => [Math.random(), Math.random(), Math.random()]);
+  }
+  /** 全息風格：地球後方的星點與外圈刻度環 */
+  drawBack(g, t, still) {
+    const { w, h, R } = this, X = w / 2, Y = h / 2;
+    g.fillStyle = '#cfeeff';
+    for (const [a, b, s] of this.stars) {
+      const x = ((a - this.lon / 360 * (.4 + s)) % 1 + 1) % 1 * w, y = ((b + this.lat / 360 * (.4 + s)) % 1 + 1) % 1 * h;
+      if (Math.hypot(x - X, y - Y) < R) continue;
+      g.globalAlpha = .2 + .6 * s * (still ? .7 : .5 + .5 * Math.sin(t / 700 + a * 40)); const q = .8 + s; g.fillRect(x, y, q, q);
+    }
+    if (R < Math.hypot(w, h) / 1.7) {
+      const ring = (r, width, dash, turn, color, alpha) => { g.beginPath(); g.setLineDash(dash.map(d => d * r * D)); g.lineDashOffset = still ? 0 : -t / 1000 * turn * r * D; g.lineWidth = width; g.strokeStyle = color; g.globalAlpha = alpha; g.arc(X, Y, r, 0, 2 * Math.PI); g.stroke(); };
+      ring(R * 1.03, 4, [.3, 2.7], 1.5, C.glow, .55); ring(R * 1.052, 1.5, [70, 20, 10, 20], -7, '#9a7bff', .8); ring(R * 1.075, 2, [24, 156], 16, '#fff', .75);
+      g.setLineDash([]);
+    }
+    g.globalAlpha = 1;
+  }
+  /** 全息風格：掃描經線、閃動的斷纜與光柱 */
+  drawHolo(g, t, still) {
+    if (!still) {
+      g.lineWidth = 2; g.strokeStyle = C.glow;
+      const lead = this.lon - 100 + (t / 38) % 200; // 由西往東掃過面向我們的半球
+      for (let k = 0; k < 16; k++) {
+        const lo = (lead - k * .9) * D, cl = Math.cos(lo), sl = Math.sin(lo); let pen = false; g.beginPath();
+        for (let a = -88; a <= 88; a += 4) { const c = Math.cos(a * D), p = this.pr([c * cl, c * sl, Math.sin(a * D)]); if (p[2] <= 0) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; }
+        g.globalAlpha = (k ? .15 : .6) * (1 - k / 16); g.stroke();
+      }
+      if (this.cutPath) { g.globalAlpha = .04 + .18 * (.5 + .5 * Math.sin(t / 260)); g.strokeStyle = C.cut; g.lineWidth = 6; g.stroke(this.cutPath); }
+    }
+    const beam = (v, color, tall) => {
+      const a = this.pr(v), b = this.pr(v.map(x => x * (1 + tall / Math.max(.6, this.z)))); if (a[2] <= 0) return;
+      const q = g.createLinearGradient(a[0], a[1], b[0], b[1] + .01); q.addColorStop(0, color); q.addColorStop(1, 'rgba(0,0,0,0)');
+      g.strokeStyle = q; g.lineWidth = 3; g.globalAlpha = .9; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    };
+    g.lineCap = 'round';
+    if (!this.route && !this.bare) {
+      for (const { n } of this.shown ?? []) beam(n.v, LEVEL[n.state], .13);
+      for (const { f } of this.spots ?? []) beam(f.v, f.kind === 'cut' ? C.cut : C.partial, still ? .16 : .16 + .03 * Math.sin(t / 400));
+      for (const { n, p } of this.shown ?? []) { const r = still ? 0 : t / 900; g.globalAlpha = .9; g.strokeStyle = LEVEL[n.state]; g.lineWidth = 1.5; g.beginPath(); for (const o of [0, 2.1, 4.2]) { g.moveTo(p[0] + 9 * Math.cos(r + o), p[1] + 9 * Math.sin(r + o)); g.arc(p[0], p[1], 9, r + o, r + o + 1.2); } g.stroke(); }
+    }
+    g.lineCap = 'butt'; g.globalAlpha = .85; g.fillStyle = C.glow; g.font = '12px Consolas, monospace'; g.textAlign = 'left';
+    g.fillText(`${Math.abs(this.lat).toFixed(1)}°${this.lat < 0 ? 'S' : 'N'}  ${Math.abs(this.lon).toFixed(1)}°${this.lon < 0 ? 'W' : 'E'}  ×${this.z.toFixed(2)}`, 10, this.h - 12);
+    g.globalAlpha = 1;
   }
   setMotion(on) { this.still.matches = !on; this.dirty = true; }
   /**
@@ -152,7 +213,8 @@ export class Globe {
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
     if (R < Math.hypot(w, h)) { // 大氣光暈
       const a = g.createRadialGradient(X, Y, R * .96, X, Y, R * 1.14);
-      a.addColorStop(0, 'rgba(58,168,255,.42)'); a.addColorStop(.35, 'rgba(58,168,255,.12)'); a.addColorStop(1, 'rgba(58,168,255,0)');
+      const [p, q] = this.holo ? ['61,240,234', '140,110,255'] : ['58,168,255', '58,168,255'];
+      a.addColorStop(0, `rgba(${p},.42)`); a.addColorStop(.35, `rgba(${q},${this.holo ? .24 : .12})`); a.addColorStop(1, `rgba(${q},0)`);
       g.fillStyle = a; g.fillRect(0, 0, w, h);
     }
     const sea = g.createRadialGradient(X - R * .3, Y - R * .4, 0, X, Y, R);
@@ -189,7 +251,14 @@ export class Globe {
       arc(exit, enter0); g.closePath();
     }
     g.fillStyle = C.land; g.fill(); g.strokeStyle = C.coast; g.lineWidth = .8; g.stroke();
+    if (this.holo && this.z < 4) {
+      const N = this.project(this.dots), q = Math.max(1.1, Math.min(2.6, R / 330));
+      for (const [lo, hi, al] of [[.02, .45, .4], [.45, 1.1, .85]]) { g.beginPath(); for (let i = 0; i < N; i++) if (PZ[i] > lo && PZ[i] <= hi && PX[i] > 0 && PX[i] < w && PY[i] > 0 && PY[i] < h) g.rect(PX[i] - q / 2, PY[i] - q / 2, q, q); g.globalAlpha = al; g.fillStyle = '#38c6d2'; g.fill(); }
+      g.globalAlpha = 1;
+    }
+    this.cutPath = null;
     if (this.bare) return this.labels(g);
+    if (this.holo && !this.route) { this.cutPath = new Path2D(); for (const c of this.order) if (this.status[c.id] === 'cut' && (!this.focus || c.id === this.focus)) for (const l of c.v) this.path(this.cutPath, l); }
     g.strokeStyle = C.other; g.lineWidth = .8; g.beginPath();
     for (const c of this.cables) if (!c.tw) for (const l of c.v) this.path(g, l);
     g.stroke();
@@ -277,20 +346,27 @@ export class Globe {
     if ((this.still.matches && !moved && !this.repaint)) return;
     this.repaint = false;
     const g = this.cx, still = this.still.matches;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height); g.drawImage(this.layer, 0, 0); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height);
+    if (this.holo) { g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); this.drawBack(g, t, still); g.setTransform(1, 0, 0, 1, 0, 0); }
+    g.drawImage(this.layer, 0, 0); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (this.holo) this.drawHolo(g, t, still);
     if (this.hot) { const c = this.mine.find(x => x.id === this.hot); g.beginPath(); for (const l of c.v) this.path(g, l); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     if (this.route) this.drawRoute(g, t, still);
     if (!still && !this.bare) {
       const speed = Math.min(9, 5 / this.z), gap = Math.max(1.6, 16 / this.z);
       const halo = new Path2D(), core = new Path2D(), W = this.w, H = this.h; // 合併成兩次填色
+      const tail = this.holo ? [new Path2D(), new Path2D(), new Path2D()] : null, back = Math.min(1.1, .9 / this.z);
+      const at = (f, d) => { let lo = 0, hi = f.len.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; f.len[m] <= d ? lo = m : hi = m; } const k = (d - f.len[lo]) / (f.len[hi] - f.len[lo] || 1), a = f.line[lo], b = f.line[hi]; return this.pr([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]); };
       for (const f of this.flow) {
         if ((this.status[f.c.id] ?? 'ok') !== 'ok' || (this.focus ? f.c.id !== this.focus : this.route)) continue;
         for (let d = (t / 1000 * speed + f.seed * gap) % gap; d < f.total; d += gap) {
-          let lo = 0, hi = f.len.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; f.len[m] <= d ? lo = m : hi = m; }
-          const k = (d - f.len[lo]) / (f.len[hi] - f.len[lo] || 1), a = f.line[lo], b = f.line[hi], p = this.pr([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
-          if (p[2] > 0 && p[0] > -4 && p[1] > -4 && p[0] < W + 4 && p[1] < H + 4) { halo.moveTo(p[0] + 3.6, p[1]); halo.arc(p[0], p[1], 3.6, 0, 7); core.moveTo(p[0] + 1.4, p[1]); core.arc(p[0], p[1], 1.4, 0, 7); }
+          const p = at(f, d);
+          if (p[2] > 0 && p[0] > -4 && p[1] > -4 && p[0] < W + 4 && p[1] < H + 4) { halo.moveTo(p[0] + 3.6, p[1]); halo.arc(p[0], p[1], 3.6, 0, 7); core.moveTo(p[0] + 1.4, p[1]); core.arc(p[0], p[1], 1.4, 0, 7);
+            if (tail) { let q = p; for (let j = 0; j < 3; j++) { const e = d - (j + 1) * back; if (e < 0) break; const r = at(f, e); if (r[2] <= 0) break; tail[j].moveTo(q[0], q[1]); tail[j].lineTo(r[0], r[1]); q = r; } }
+          }
         }
       }
+      if (tail) { g.strokeStyle = '#d6fffb'; tail.forEach((p, j) => { g.globalAlpha = .85 - j * .3; g.lineWidth = 2.8 - j * .7; g.stroke(p); }); }
       g.fillStyle = '#d8f3ff'; g.globalAlpha = .28; g.fill(halo); g.globalAlpha = 1; g.fill(core);
     }
     for (const { n, p } of this.shown ?? []) { g.strokeStyle = LEVEL[n.state]; g.lineWidth = 2; g.fillStyle = C.bg; g.beginPath(); g.arc(p[0], p[1], 4.5, 0, 7); g.fill(); g.stroke(); }

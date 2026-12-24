@@ -11,6 +11,8 @@ const badge = (st, label) => `<span class="st">${icon(ST[st][0])}${label ?? ST[s
 const api = async (u, o) => { const r = await fetch(u, o), j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
 
 const NODE_AT = { tw: [121.5, 25], jp: [139.7, 35.7], kr: [127, 37.5], hk: [114.2, 22.3], cn: [121.4, 31.2], sg: [103.8, 1.3], us: [-119.5, 36], au: [151.2, -33.9], eu: [8.7, 50.1] };
+const root = document.documentElement, STYLES = { classic: '經典', holo: '全息' };
+root.dataset.style = localStorage.getItem('style') === 'holo' ? 'holo' : 'classic';
 let state, hist, hours = 6, map, globe, painted;
 const tip = $('#tip');
 function showTip(e, html) {
@@ -420,13 +422,24 @@ $('#regions').addEventListener('click', async e => {
 // 預設跟隨系統；遠端桌面會讓系統回報「減少動畫」，因此提供手動開關
 let motion = localStorage.getItem('motion') ? localStorage.getItem('motion') === 'on' : !matchMedia('(prefers-reduced-motion: reduce)').matches;
 const motionBtn = $('#motion');
-motionBtn.setAttribute('aria-pressed', motion);
-motionBtn.addEventListener('click', () => { motion = !motion; localStorage.setItem('motion', motion ? 'on' : 'off'); motionBtn.setAttribute('aria-pressed', motion); globe?.setMotion(motion); });
+function setMotion(on) { motion = on; motionBtn.setAttribute('aria-pressed', on); root.dataset.motion = on ? 'on' : 'off'; globe?.setMotion(on); }
+setMotion(motion);
+motionBtn.addEventListener('click', () => { setMotion(!motion); localStorage.setItem('motion', motion ? 'on' : 'off'); });
+const styleBtn = $('#style'), nameStyle = () => { styleBtn.lastElementChild.textContent = STYLES[root.dataset.style]; };
+nameStyle();
+styleBtn.addEventListener('click', () => {
+  const next = root.dataset.style === 'holo' ? 'classic' : 'holo';
+  localStorage.setItem('style', next);
+  // 沒有手動設定過動態效果時，選全息風格就一併開啟
+  if (next === 'holo' && !localStorage.getItem('motion')) setMotion(true);
+  const apply = () => { root.dataset.style = next; nameStyle(); globe?.setStyle(next); };
+  motion && document.startViewTransition ? document.startViewTransition(apply) : apply();
+});
 async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
-    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion }); paintCables(); renderRoutes(); drawRoute(false);
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); paintCables(); renderRoutes(); drawRoute(false);
   } catch { setTimeout(loadMap, 5000); }
 }
 const cableFaults = id => (state?.faults?.faults ?? []).filter(f => f.mapId === id);
