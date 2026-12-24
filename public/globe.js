@@ -230,6 +230,7 @@ export class Globe {
       for (const { s, p } of on2) put(p[0], p[1], s.name, '#ecd9ff', 11, 'r:' + s.name, s.icons);
       this.spots = []; this.shown = []; return;
     }
+    if (this.bare) { this.spots = []; this.shown = []; return; }
     this.spots = this.faults.map(f => ({ f, p: this.pr(f.v) })).filter(s => on(s.p));
     for (const s of this.spots) boxes.push([s.p[0] - 9, s.p[1] - 9, s.p[0] + 9, s.p[1] + 9]);
     this.shown = this.z < 3 ? this.nodes.map(n => ({ n, p: this.pr(n.v) })).filter(s => on(s.p)) : [];

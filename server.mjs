@@ -9,6 +9,9 @@ import * as S from './lib/sources.mjs';
 import * as R from './lib/routes.mjs';
 import * as V from './lib/services.mjs';
 import * as N from './lib/dnspath.mjs';
+import * as T from './lib/traffic.mjs';
+import * as E from './lib/svcpath.mjs';
+import { CAPACITY } from './lib/capacity.mjs';
 import { createGate, steady } from './lib/gate.mjs';
 import * as B from './lib/blocking.mjs';
 
@@ -118,18 +121,20 @@ const ROUTE_MS = (cfg.routeIntervalMin ?? 15) * 60e3;
 async function hopInfo(ip) {
   if (!R.isPublic(ip)) return {};
   const c = mem.hops[ip];
-  if (c && Date.now() - c.ts < 30 * 864e5) return c;
+  // 快取的是查詢結果，名稱與地點每次重新判讀，改善規則後立即生效
+  const read = x => ({ ...x, org: R.orgOf(x.asn, x.org, x.host), ...R.locate(x.host, x.asn) });
+  if (c && Date.now() - c.ts < 30 * 864e5) return read(c);
   const x = await R.lookupHop(ip);
   if (x) mem.hops[ip] = x;
-  return x ?? c ?? {};
+  return x || c ? read(x ?? c) : {};
 }
 let routing = false;
 const pathView = p => ({ at: p.at, reached: p.reached, segments: p.segments.map(s => ({ ...s, icon: logo(R.ORG_ICON[s.org]) })) });
 const cutCables = () => new Set((mem.sources.faults?.data?.faults ?? []).filter(f => f.kind === 'cut' && f.mapId).map(f => f.mapId));
 const cablesFor = x => N.possibleCables(x, mem.sources.cables?.data?.cables ?? [], cutCables());
 /** 追蹤一次並附上電信商與地點；斷線而沒有任何公開節點時回傳 null */
-async function tracePath(ip, max, owner) {
-  const r = await R.trace(ip, max);
+async function tracePath(ip, max, owner, passes) {
+  const r = await R.trace(ip, max, passes);
   const hops = await Promise.all(r.hops.map(async h => { const i = await hopInfo(h.ip); return { ...h, org: h.ip === ip && owner ? owner : i.org ?? null, city: i.city ?? null, cc: i.cc ?? null, at: i.at ?? null, host: i.host ?? null }; }));
   const pub = hops.filter(h => R.isPublic(h.ip));
   return pub.length ? { ip, reached: r.reached, max: Math.min(30, hops.at(-1).ttl + 4), hops, ...R.summarize(pub) } : null;
@@ -206,6 +211,41 @@ async function serviceRound() {
 }
 async function officialRound() { official = await gate.heavy(() => V.fetchOfficial(services)); db.set('official', official); viewServices(false); }
 
+// ---------- 到服務的路徑 ----------
+const svcPaths = new Map(), svcBusy = new Map();
+let svcQueue = Promise.resolve(), svcWant = null;
+/** 一次只追蹤一個，結果保留 5 分鐘；連續點選時只追蹤最後一個，排隊中的略過 */
+function servicePath(s, fresh) {
+  const old = svcPaths.get(s.id);
+  svcWant = s.id;
+  if (svcBusy.has(s.id)) return svcBusy.get(s.id);
+  if (old && !fresh && Date.now() - old.at < 300e3) return Promise.resolve(old);
+  const run = svcQueue.then(() => svcWant === s.id ? tracePathTo(s).then(r => { svcPaths.set(s.id, r); return r; }) : { id: s.id, error: '已改為追蹤其他服務，請重新追蹤' }).finally(() => svcBusy.delete(s.id));
+  svcQueue = run.catch(() => {}); svcBusy.set(s.id, run); return run;
+}
+async function tracePathTo(s) {
+  const e = await E.reach(s.host, s.path);
+  if (!e.ip) return { id: s.id, at: Date.now(), host: s.host, error: '查不到位址，可能是 DNS 或本機網路有問題' };
+  if (e.blocked) return { id: s.id, at: Date.now(), host: s.host, error: '網域遭 DNS 封鎖，沒有連到真正的服務' };
+  const [p, own] = await Promise.all([tracePath(e.ip, 30, null, 4), hopInfo(e.ip)]);
+  if (!p) return { id: s.id, at: Date.now(), host: s.host, error: '沒有任何節點回應，請確認網路連線' };
+  const rtt = await Promise.all(p.hops.map(h => R.pingMs(h.ip)));
+  const name = x => x?.cc ? x.city ?? R.COUNTRY[x.cc] ?? x.cc.toUpperCase() : null, site = E.edgeSite(e.headers ?? {}, own.host) ?? (own.cc ? own : null);
+  const place = site && { name: name(site) ?? site.code, cc: site.cc, at: site.at };
+  return { id: s.id, at: Date.now(), host: s.host, ip: e.ip, connected: !!e.headers, ...pathView({ ...p, at: Date.now() }), place, org: own.org ?? null, icon: logo(R.ORG_ICON[own.org]),
+    hops: p.hops.map((h, i) => ({ ttl: h.ttl, ip: h.ip, host: h.host, org: h.org, icon: logo(R.ORG_ICON[h.org]), place: name(h), cc: h.cc, at: h.at, ms: rtt[i], local: !R.isPublic(h.ip), end: h.ip === e.ip })) };
+}
+
+// ---------- 流量 ----------
+let usage = db.get('usage')?.value ?? null, usageSaved = 0; const rates = [];
+async function usageRound() {
+  const c = await T.readCounters(); if (!c) { rates.length = 0; if (usage) usage.rate = null; return; }
+  const now = Date.now(); usage = T.addUsage(usage, c, now, new Date(now).toLocaleDateString('sv'));
+  if (usage.rate) { rates.push([usage.rate.rx, usage.rate.tx]); if (rates.length > 60) rates.shift(); }
+  if (now - usageSaved > 60e3) { usageSaved = now; db.set('usage', usage); }
+}
+const trafficView = () => { const s = mem.sources.tpix; return { tpix: s?.data ? { ...s.data, page: T.TPIX.page, error: s.error } : null, tpixError: s?.error ?? null, pc: usage ? { rate: usage.rate, rx: usage.rx, tx: usage.tx, from: usage.from, name: usage.name, recent: rates } : null }; };
+
 // ---------- DNS 封鎖 ----------
 const platforms = cfg.blocking?.platforms ?? [], checkers = [...cfg.dns.resolvers, ...(cfg.blocking?.extraResolvers ?? [])];
 let blocks = db.get('blocks')?.value ?? {}, blockView = { at: null, platforms: [] }, checking = 0;
@@ -278,8 +318,9 @@ const server = http.createServer(async (req, res) => {
         routes: Object.fromEntries(intl.filter(t => mem.routes[t.id]).map(t => { const { segments, state: s } = mem.routes[t.id]; return [t.id, { ...pathView(mem.routes[t.id]), cables: cablesFor({ segments, dest: t.region }), since: s.since, multi: s.multi, pending: !!s.pending, changes: s.changes.slice(0, 5).map(c => ({ at: c.at, from: R.describe(c.from), to: R.describe(c.to) })) }]; })),
         blocking: { ...blockView, list: mem.sources.blocklist?.data ?? null, listSrc: src('blocklist') },
         dnsPaths: extDns.map(r => { const p = dnsPaths[r.id], place = p?.site.site ?? null; return { id: r.id, name: r.name, icon: logo(r.icon), ip: r.ip, ...(p ? { ...pathView(p), place: place && { ...place, name: place.city ?? R.COUNTRY[place.cc] ?? place.cc }, pending: !!p.site.pending, cables: cablesFor({ segments: p.segments, place }) } : { at: null }) }; }),
+        traffic: trafficView(),
         services: svcView, localFault: V.localFault(svcView),
-        cables: (mem.sources.cables?.data?.cables ?? []).filter(c => c.tw).map(({ lines, ...c }) => c),
+        cables: (mem.sources.cables?.data?.cables ?? []).filter(c => c.tw).map(({ lines, ...c }) => ({ ...c, cap: CAPACITY[c.id] ?? null })),
         sources: { faults: src('faults'), maintenance: src('maintenance'), ioda: src('ioda'), cables: src('cables') }, urls: S.URLS,
       });
     }
@@ -296,6 +337,13 @@ const server = http.createServer(async (req, res) => {
       if (checking >= 3) return json(429, { error: '查詢太頻繁，請稍候' });
       checking++;
       try { return json(200, { ...await B.checkDomain(d, checkers), listed: db.findBlock(B.parents(d)) }); } finally { checking--; }
+    }
+    if (url.pathname === '/api/svcpath' && req.method === 'POST') {
+      const s = services.find(x => x.id === url.searchParams.get('id'));
+      if (!s) return json(404, { error: '找不到服務' });
+      if (process.platform !== 'win32') return json(501, { error: '路由追蹤目前只支援 Windows' });
+      const r = await servicePath(s, url.searchParams.has('fresh'));
+      return json(200, r.error ? r : { ...r, cables: cablesFor(r) });
     }
     if (url.pathname === '/api/trace' && req.method === 'POST') {
       const t = targets.find(x => x.id === url.searchParams.get('id'));
@@ -315,7 +363,7 @@ const server = http.createServer(async (req, res) => {
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `連接埠 ${cfg.port} 已被使用。NetWatch 可能已在執行，或請修改 config.json 的 port。` : e); process.exit(1); });
 server.listen(cfg.port, cfg.host, () => log(`NetWatch v${VERSION} 執行中：http://${cfg.host}:${cfg.port}`));
 
-for (const k of ['cables', 'faults', 'maintenance', 'ioda', 'blocklist']) { const c = db.get(`src:${k}`); if (c) mem.sources[k] = { data: c.value, ts: c.ts, error: null }; }
+for (const k of ['cables', 'faults', 'maintenance', 'ioda', 'blocklist', 'tpix']) { const c = db.get(`src:${k}`); if (c) mem.sources[k] = { data: c.value, ts: c.ts, error: null }; }
 baselines();
 evaluate();
 setInterval(baselines, 120e3);
@@ -332,10 +380,12 @@ setTimeout(() => { repeat(routeRound, 180); repeat(dnsPathRound, 180); }, 8000);
 later(() => { repeat(() => refresh('ioda', S.fetchIoda), 600); repeat(() => refresh('maintenance', S.fetchMaintenance), 1800); });
 // 障礙定位需要海纜路線，因此先取得地圖
 later(async () => {
-  if (!mem.sources.cables?.data || Date.now() - mem.sources.cables.ts > 7 * 864e5) await refresh('cables', S.fetchCables);
+  if (!mem.sources.cables?.data?.cables.some(c => c.tw && c.length) || Date.now() - mem.sources.cables.ts > 7 * 864e5) await refresh('cables', S.fetchCables);
   repeat(refreshFaults, 1800);
   setInterval(() => refresh('cables', S.fetchCables), 7 * 864e5);
 });
-const stop = () => { db.close(); process.exit(0); };
+if (process.platform === 'win32') repeat(usageRound, 10);
+later(() => repeat(() => refresh('tpix', T.fetchTpix), 300));
+const stop = () => { if (usage) db.set('usage', usage); db.close(); process.exit(0); };
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, stop);
 if (process.env.NETWATCH_PARENT) process.stdin.on('end', stop).on('error', stop).resume(); // 桌面應用結束時一併結束
