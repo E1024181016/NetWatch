@@ -74,19 +74,29 @@ export class Globe {
     this.anim = { t0: performance.now(), from, d, to: [lon, lat, z] };
   }
   setMotion(on) { this.still.matches = !on; this.dirty = true; }
-  /** 以拱起的大圓弧畫出一條路由；pts：[{name, at}] */
-  setRoute(pts, fly) {
-    const key = pts && JSON.stringify(pts); if (key === this.routeKey && !fly) return;
-    this.routeKey = key; this.route = null; this.dirty = true; if (!pts || pts.length < 2) return;
-    const V = pts.map(p => vec(p.at)), line = [];
-    for (let i = 1; i < V.length; i++) {
-      const a = V[i - 1], b = V[i], w = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))), n = Math.max(2, Math.ceil(w / D / 1.5));
-      for (let k = i > 1 ? 1 : 0; k <= n; k++) { const q = k / n, s = Math.sin(w) || 1, f = Math.sin((1 - q) * w) / s, h = Math.sin(q * w) / s, up = 1 + Math.min(.16, w * .16) * Math.sin(Math.PI * q); line.push(a.map((x, d) => (x * f + b[d] * h) * up)); }
+  /**
+   * 以拱起的大圓弧畫出路徑。routes：[[{name, at, icons}]]，同名地點合併；
+   * cables：可能經過的海纜代號，會保持明亮，其餘變暗。
+   */
+  setRoutes(routes, fly, cables) {
+    routes = routes?.filter(r => r.length) ?? [];
+    const key = routes.length ? JSON.stringify([routes, cables]) : null; if (key === this.routeKey && !fly) return;
+    this.routeKey = key; this.route = null; this.dirty = true; if (!key) return;
+    const stops = new Map(), lines = new Map();
+    for (const pts of routes) {
+      const V = pts.map(p => vec(p.at)), line = [];
+      pts.forEach((p, i) => { const s = stops.get(p.name) ?? { name: p.name, v: V[i], icons: [] }; for (const k of p.icons ?? []) if (!s.icons.includes(k)) s.icons.push(k); stops.set(p.name, s); });
+      for (let i = 1; i < V.length; i++) {
+        const a = V[i - 1], b = V[i], w = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))), n = Math.max(2, Math.ceil(w / D / 1.5));
+        for (let k = i > 1 ? 1 : 0; k <= n; k++) { const q = k / n, s = Math.sin(w) || 1, f = Math.sin((1 - q) * w) / s, h = Math.sin(q * w) / s, up = 1 + Math.min(.16, w * .16) * Math.sin(Math.PI * q); line.push(a.map((x, d) => (x * f + b[d] * h) * up)); }
+      }
+      if (line.length) lines.set(pts.map(p => p.name).join('>'), line);
     }
-    this.route = { line, stops: pts.map((p, i) => ({ name: p.name, v: V[i] })) };
+    this.route = { lines: [...lines.values()], stops: [...stops.values()], cables: new Set(cables ?? []) };
+    const V = this.route.stops.map(s => s.v);
     if (!fly) return;
     const c = V.reduce((s, v) => s.map((x, d) => x + v[d]), [0, 0, 0]), m = Math.hypot(...c) || 1;
-    const spread = Math.max(...V.map(v => Math.acos(Math.max(-1, Math.min(1, (v[0] * c[0] + v[1] * c[1] + v[2] * c[2]) / m)))));
+    const spread = Math.max(.12, ...V.map(v => Math.acos(Math.max(-1, Math.min(1, (v[0] * c[0] + v[1] * c[1] + v[2] * c[2]) / m)))));
     this.goto([Math.atan2(c[1], c[0]) / D, Math.asin(c[2] / m) / D, Math.max(.44, Math.min(1.6, .36 / Math.sin(Math.min(1.5, spread))))]);
   }
   zoom(f) {
@@ -178,7 +188,7 @@ export class Globe {
       const s = this.status[c.id] ?? 'ok';
       g.beginPath(); for (const l of c.v) this.path(g, l);
       g.strokeStyle = C[s]; g.setLineDash(s === 'plan' ? [4, 5] : []);
-      const dim = this.route ? .3 : 1;
+      const dim = !this.route ? 1 : !this.route.cables.has(c.id) ? .13 : s === 'cut' ? .6 : 1;
       if (s !== 'plan') { g.globalAlpha = .16 * dim; g.lineWidth = 7; g.stroke(); }
       g.globalAlpha = (s === 'plan' ? .7 : .95) * dim; g.lineWidth = s === 'ok' ? 1.4 : s === 'plan' ? 1 : 2.2; g.stroke();
       g.globalAlpha = 1;
@@ -187,18 +197,26 @@ export class Globe {
     if (this.z > 3) for (const l of this.landings) { const p = this.pr(l.v); l.p = p; if (p[2] > 0) { g.beginPath(); g.arc(p[0], p[1], 3.5, 0, 7); g.fillStyle = C.bg; g.fill(); g.strokeStyle = '#9fd6ee'; g.lineWidth = 1.2; g.stroke(); } }
     this.labels(g);
   }
+  image(id) {
+    this.images ??= new Map(); let im = this.images.get(id);
+    if (!im) { im = new Image(); im.onload = () => { this.dirty = true; }; im.src = `icons/${id}.png`; this.images.set(id, im); }
+    return im;
+  }
   labels(g) {
     const boxes = [], hit = r => boxes.some(b => r[0] < b[2] && r[2] > b[0] && r[1] < b[3] && r[3] > b[1]);
     const on = p => p[2] > .08 && p[0] > 8 && p[0] < this.w - 8 && p[1] > 8 && p[1] < this.h - 8;
-    const put = (x, y, text, color, gap, key = text) => {
+    const put = (x, y, text, color, gap, key = text, icons = []) => {
       let tw = this.widths.get(text); if (tw === undefined) { if (this.widths.size > 500) this.widths.clear(); this.widths.set(text, tw = g.measureText(text).width); }
       // 優先沿用上一幀的方位，拖曳時標籤才不會跳來跳去
-      const at = [[gap, 4], [-gap - tw, 4], [-tw / 2, -gap - 3], [-tw / 2, gap + 11]], was = this.slots.get(key) ?? 0;
+      const text0 = tw, extra = icons.length ? 23 : 0; tw = Math.max(tw, icons.length * 22 - 2);
+      const at = [[gap, 4], [-gap - tw, 4], [-tw / 2, -gap - 3 - extra], [-tw / 2, gap + 11]], was = this.slots.get(key) ?? 0;
       for (const i of [was, 0, 1, 2, 3]) {
         const [dx, dy] = at[i];
-        const r = [x + dx - 3, y + dy - 12, x + dx + tw + 3, y + dy + 4];
+        const r = [x + dx - 3, y + dy - 12, x + dx + tw + 3, y + dy + 4 + extra];
         if (r[0] < 0 || r[2] > this.w || r[1] < 0 || r[3] > this.h || hit(r)) continue;
-        boxes.push(r); g.lineWidth = 4; g.strokeStyle = 'rgba(4,13,23,.85)'; g.strokeText(text, x + dx, y + dy); g.fillStyle = color; g.fillText(text, x + dx, y + dy); this.slots.set(key, i); return;
+        boxes.push(r); g.lineWidth = 4; g.strokeStyle = 'rgba(4,13,23,.85)'; g.strokeText(text, x + dx, y + dy); g.fillStyle = color; g.fillText(text, x + dx, y + dy); this.slots.set(key, i);
+        icons.forEach((id, k) => { const im = this.image(id); if (im.complete && im.naturalWidth) g.drawImage(im, x + dx + k * 22, y + dy + 6, 20, 20); });
+        return;
       }
     };
     g.font = '600 13px Bahnschrift, "Microsoft JhengHei UI", sans-serif'; g.lineJoin = 'round';
@@ -206,7 +224,7 @@ export class Globe {
     if (this.route) {
       const on2 = this.route.stops.map(s => ({ s, p: this.pr(s.v) })).filter(x => on(x.p));
       for (const { p } of on2) boxes.push([p[0] - 6, p[1] - 6, p[0] + 6, p[1] + 6]);
-      for (const { s, p } of on2) put(p[0], p[1], s.name, '#ecd9ff', 11);
+      for (const { s, p } of on2) put(p[0], p[1], s.name, '#ecd9ff', 11, 'r:' + s.name, s.icons);
       this.spots = []; this.shown = []; return;
     }
     this.spots = this.faults.map(f => ({ f, p: this.pr(f.v) })).filter(s => on(s.p));
@@ -251,11 +269,11 @@ export class Globe {
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height); g.drawImage(this.layer, 0, 0); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (this.hot) { const c = this.mine.find(x => x.id === this.hot); g.beginPath(); for (const l of c.v) this.path(g, l); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     if (this.route) this.drawRoute(g, t, still);
-    if (!still && !this.route) {
+    if (!still) {
       const speed = Math.min(9, 5 / this.z), gap = Math.max(1.6, 16 / this.z);
       const halo = new Path2D(), core = new Path2D(), W = this.w, H = this.h; // 合併成兩次填色
       for (const f of this.flow) {
-        if ((this.status[f.c.id] ?? 'ok') !== 'ok') continue;
+        if ((this.status[f.c.id] ?? 'ok') !== 'ok' || (this.route && !this.route.cables.has(f.c.id))) continue;
         for (let d = (t / 1000 * speed + f.seed * gap) % gap; d < f.total; d += gap) {
           let lo = 0, hi = f.len.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; f.len[m] <= d ? lo = m : hi = m; }
           const k = (d - f.len[lo]) / (f.len[hi] - f.len[lo] || 1), a = f.line[lo], b = f.line[hi], p = this.pr([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
@@ -274,10 +292,13 @@ export class Globe {
   }
   drawRoute(g, t, still) {
     // 拱起的弧可能超出球緣，仍在畫面上可見
-    const P = this.route.line.map(v => { const p = this.pr(v); return p[2] > 0 || Math.hypot(p[0] - this.w / 2, p[1] - this.h / 2) > this.R ? p : null; });
-    g.beginPath(); let pen = false; for (const p of P) { if (!p) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; }
-    g.lineJoin = g.lineCap = 'round'; g.strokeStyle = '#c48cff'; g.globalAlpha = .25; g.lineWidth = 8; g.stroke(); g.globalAlpha = 1; g.lineWidth = 2.4; g.stroke();
-    if (!still) { const n = P.length, head = Math.floor(t / 45 % (n + 14)); for (let k = 0; k < 14; k++) { const p = P[head - k]; if (p) { g.globalAlpha = 1 - k / 14; g.fillStyle = '#fff'; g.beginPath(); g.arc(p[0], p[1], 3.4 - k * .2, 0, 7); g.fill(); } } g.globalAlpha = 1; }
+    this.route.lines.forEach((line, i) => {
+      const P = line.map(v => { const p = this.pr(v); return p[2] > 0 || Math.hypot(p[0] - this.w / 2, p[1] - this.h / 2) > this.R ? p : null; });
+      g.beginPath(); let pen = false; for (const p of P) { if (!p) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; }
+      g.lineJoin = g.lineCap = 'round'; g.strokeStyle = '#c48cff'; g.globalAlpha = .25; g.lineWidth = 8; g.stroke(); g.globalAlpha = 1; g.lineWidth = 2.4; g.stroke();
+      if (!still) { const n = P.length, head = Math.floor((t / 45 + i * 9) % (n + 14)); for (let k = 0; k < 14; k++) { const p = P[head - k]; if (p) { g.globalAlpha = 1 - k / 14; g.fillStyle = '#fff'; g.beginPath(); g.arc(p[0], p[1], 3.4 - k * .2, 0, 7); g.fill(); } } g.globalAlpha = 1; }
+    });
+    g.lineCap = 'butt';
     for (const s of this.route.stops) { const p = this.pr(s.v); if (p[2] > 0) { g.fillStyle = C.bg; g.strokeStyle = '#c48cff'; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], 4.5, 0, 7); g.fill(); g.stroke(); } }
   }
   pick(x, y) {

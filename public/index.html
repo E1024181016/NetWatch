@@ -24,13 +24,13 @@
       </div>
       <div id="map"><canvas role="img" aria-label="連接台灣的海底電纜地球儀，障礙清單見右側"></canvas><div id="zoom"><button data-z="1.4" aria-label="放大">+</button><button data-z="0.714" aria-label="縮小">−</button></div></div>
       <div class="legend" id="maplegend">
-        <span><i class="ln ok"></i>無通報障礙</span><span><i class="ln partial"></i>有部分受損通報</span><span><i class="ln cut"></i>有斷纜通報</span><span><i class="ln plan"></i>規劃中</span><span><i class="x">✕</i>障礙約略位置</span>
+        <span><i class="ln ok"></i>無通報障礙</span><span><i class="ln partial"></i>有部分受損通報</span><span><i class="ln cut"></i>有斷纜通報</span><span><i class="ln plan"></i>規劃中</span><span><i class="x">✕</i>障礙約略位置</span><span><i class="ln way"></i>路由（亮起的是可能的海纜）</span>
       </div>
       <p class="note">拖曳可旋轉，Ctrl 加滾輪可縮放。路線為 TeleGeography 示意圖，並非實際鋪設位置；流動光點為視覺效果，不是實際流量。變色代表該系統有障礙通報，不代表全線中斷。障礙位置由官方公布的距離推估。</p>
     </div>
     <div class="panel side">
-      <div class="seg tabs" id="tabs"><button data-p="faults" aria-pressed="true">海纜障礙</button><button data-p="routes" aria-pressed="false">對外路由</button></div>
-      <div id="faults"></div><div id="routes" hidden></div>
+      <div class="seg tabs" id="tabs"><button data-p="faults" aria-pressed="true">海纜障礙</button><button data-p="routes" aria-pressed="false">對外路由</button><button data-p="dnsmap" aria-pressed="false">對外 DNS</button></div>
+      <div id="faults"></div><div id="routes" hidden></div><div id="dnsmap" hidden></div>
     </div>
   </section>
   </div>

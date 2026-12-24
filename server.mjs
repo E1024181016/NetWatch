@@ -8,6 +8,7 @@ import * as A from './lib/analyze.mjs';
 import * as S from './lib/sources.mjs';
 import * as R from './lib/routes.mjs';
 import * as V from './lib/services.mjs';
+import * as N from './lib/dnspath.mjs';
 import { createGate, steady } from './lib/gate.mjs';
 import * as B from './lib/blocking.mjs';
 
@@ -123,6 +124,37 @@ async function hopInfo(ip) {
   return x ?? c ?? {};
 }
 let routing = false;
+const pathView = p => ({ at: p.at, reached: p.reached, segments: p.segments.map(s => ({ ...s, icon: logo(R.ORG_ICON[s.org]) })) });
+const cutCables = () => new Set((mem.sources.faults?.data?.faults ?? []).filter(f => f.kind === 'cut' && f.mapId).map(f => f.mapId));
+const cablesFor = x => N.possibleCables(x, mem.sources.cables?.data?.cables ?? [], cutCables());
+/** 追蹤一次並附上電信商與地點；斷線而沒有任何公開節點時回傳 null */
+async function tracePath(ip, max, owner) {
+  const r = await R.trace(ip, max);
+  const hops = await Promise.all(r.hops.map(async h => { const i = await hopInfo(h.ip); return { ...h, org: h.ip === ip && owner ? owner : i.org ?? null, city: i.city ?? null, cc: i.cc ?? null, at: i.at ?? null, host: i.host ?? null }; }));
+  const pub = hops.filter(h => R.isPublic(h.ip));
+  return pub.length ? { ip, reached: r.reached, max: Math.min(30, hops.at(-1).ttl + 4), hops, ...R.summarize(pub) } : null;
+}
+// ---------- 對外 DNS 的機房與路徑 ----------
+const extDns = resolvers.filter(r => ['global', 'auth'].includes(r.group));
+let dnsPaths = db.get('dnsPaths')?.value ?? {}, dnsRouting = false;
+async function dnsPathRound() {
+  if (dnsRouting || process.platform !== 'win32' || ROUTE_MS <= 0) return;
+  dnsRouting = true;
+  try {
+    for (const r of extDns) {
+      const old = dnsPaths[r.id];
+      if (!r.ip || r.ip.includes(':') || (old && !old.site.pending && Date.now() - old.at < ROUTE_MS)) continue;
+      const [site, p] = await Promise.all([N.findSite(r), tracePath(r.ip, old?.max ?? 30, r.org)]);
+      if (!p) continue;
+      const { state, change } = N.updateSite(old?.site, site, Date.now());
+      dnsPaths[r.id] = { at: Date.now(), max: p.max, reached: p.reached, segments: p.segments, site: state };
+      db.set('dnsPaths', dnsPaths); db.set('hops', mem.hops);
+      const at = s => s.city ?? R.COUNTRY[s.cc] ?? s.cc;
+      if (change) emit(change.to.cc === 'tw' ? 'good' : 'warning', `${r.name} DNS 改由${at(change.to)}的機房服務`, `原本在${at(change.from)}。${change.to.cc === 'tw' ? '查詢不必再出國。' : '查詢會經過國際線路，回應可能變慢。'}`);
+    }
+    for (const id of Object.keys(dnsPaths)) if (!extDns.some(r => r.id === id)) delete dnsPaths[id];
+  } finally { dnsRouting = false; }
+}
 async function routeRound() {
   if (routing || process.platform !== 'win32' || ROUTE_MS <= 0) return;
   routing = true;
@@ -132,12 +164,10 @@ async function routeRound() {
       const ip = mem.ips[t.id], old = mem.routes[t.id];
       // 發現疑似改道時不等下一個週期，盡快複查
       if (!ip || (old && !old.state.pending && Date.now() - old.at < ROUTE_MS)) continue;
-      const max = old?.max ?? 30, r = await R.trace(ip, max);
-      const hops = await Promise.all(r.hops.map(async h => { const i = await hopInfo(h.ip); return { ...h, org: i.org ?? null, city: i.city ?? null, cc: i.cc ?? null, at: i.at ?? null, host: i.host ?? null }; }));
-      const pub = hops.filter(h => R.isPublic(h.ip));
-      if (!pub.length) continue; // 斷線中，沒有可比對的路徑
-      const { segments, sig } = R.summarize(pub), { state, change } = R.updateRoute(old?.state, sig);
-      mem.routes[t.id] = { at: Date.now(), ip, reached: r.reached, max: Math.min(30, hops.at(-1).ttl + 4), hops, segments, state };
+      const p = await tracePath(ip, old?.max ?? 30);
+      if (!p) continue; // 斷線中，沒有可比對的路徑
+      const { hops, segments, sig } = p, { state, change } = R.updateRoute(old?.state, sig);
+      mem.routes[t.id] = { at: Date.now(), ip, reached: p.reached, max: p.max, hops, segments, state };
       if (change) changed.push([t, change]);
     }
     for (const id of Object.keys(mem.routes)) if (!intl.some(t => t.id === id)) delete mem.routes[id];
@@ -245,8 +275,9 @@ const server = http.createServer(async (req, res) => {
       return json(200, {
         ...mem.state, version: VERSION, now: Date.now(), interval: cfg.probeIntervalSec, events: db.events(),
         faults: mem.sources.faults?.data ?? null, maintenance: mem.sources.maintenance?.data ?? null, ioda: mem.sources.ioda?.data ?? null,
-        routes: Object.fromEntries(intl.filter(t => mem.routes[t.id]).map(t => { const { at, reached, segments, state: s } = mem.routes[t.id]; return [t.id, { at, reached, segments, since: s.since, multi: s.multi, pending: !!s.pending, changes: s.changes.slice(0, 5).map(c => ({ at: c.at, from: R.describe(c.from), to: R.describe(c.to) })) }]; })),
+        routes: Object.fromEntries(intl.filter(t => mem.routes[t.id]).map(t => { const { segments, state: s } = mem.routes[t.id]; return [t.id, { ...pathView(mem.routes[t.id]), cables: cablesFor({ segments, dest: t.region }), since: s.since, multi: s.multi, pending: !!s.pending, changes: s.changes.slice(0, 5).map(c => ({ at: c.at, from: R.describe(c.from), to: R.describe(c.to) })) }]; })),
         blocking: { ...blockView, list: mem.sources.blocklist?.data ?? null, listSrc: src('blocklist') },
+        dnsPaths: extDns.map(r => { const p = dnsPaths[r.id], place = p?.site.site ?? null; return { id: r.id, name: r.name, icon: logo(r.icon), ip: r.ip, ...(p ? { ...pathView(p), place: place && { ...place, name: place.city ?? R.COUNTRY[place.cc] ?? place.cc }, pending: !!p.site.pending, cables: cablesFor({ segments: p.segments, place }) } : { at: null }) }; }),
         services: svcView, localFault: V.localFault(svcView),
         cables: (mem.sources.cables?.data?.cables ?? []).filter(c => c.tw).map(({ lines, ...c }) => c),
         sources: { faults: src('faults'), maintenance: src('maintenance'), ioda: src('ioda'), cables: src('cables') }, urls: S.URLS,
@@ -297,7 +328,7 @@ if (services.length) { viewServices(false); later(() => { repeat(serviceRound, s
 if (platforms.length) repeat(blockRound, cfg.blocking.intervalSec ?? 180);
 // 清單約 12 MB，每天只抓一次；失敗時每小時重試
 setTimeout(() => repeat(async () => { const s = mem.sources.blocklist; if (!s?.data || Date.now() - s.ts > 864e5) await refreshList(); }, 3600), 15e3);
-setTimeout(() => repeat(routeRound, 180), 8000); // 等端點位址解析完成
+setTimeout(() => { repeat(routeRound, 180); repeat(dnsPathRound, 180); }, 8000); // 等端點位址解析完成
 later(() => { repeat(() => refresh('ioda', S.fetchIoda), 600); repeat(() => refresh('maintenance', S.fetchMaintenance), 1800); });
 // 障礙定位需要海纜路線，因此先取得地圖
 later(async () => {

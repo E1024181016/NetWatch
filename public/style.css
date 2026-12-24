@@ -46,11 +46,12 @@ a{color:var(--glow)}
 .ic{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;color:#04121c;flex:none;line-height:1}
 .ic.good{background:var(--good)}.ic.warning{background:var(--warning)}.ic.serious{background:var(--serious)}.ic.critical{background:var(--critical)}.ic.learning{background:var(--ink2)}
 .st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:14px}
-.side{display:flex;flex-direction:column;min-height:0;height:0;min-height:100%}#faults,#routes{overflow:auto;min-height:0}
+.side{display:flex;flex-direction:column;min-height:0;height:0;min-height:100%}#faults,#routes,#dnsmap{overflow:auto;min-height:0}
 .tabs{margin-bottom:14px;flex:none}.tabs button{flex:1}
 .route{display:block;width:100%;text-align:left;padding:11px 10px;border-top:1px solid var(--grid)}.route:hover{background:rgba(76,201,255,.07)}.route[aria-pressed=true]{background:rgba(196,140,255,.13);box-shadow:inset 3px 0 #c48cff}
 .route .row{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.route .muted{font-size:13px}
 .segs{font-size:14px;margin:3px 0 0;line-height:1.65}.segs b{font-weight:600}.segs i{font-style:normal;color:var(--glow);padding:0 4px}
+.ln.way{border-color:#c48cff}.org{display:inline-flex;align-items:center;gap:5px;vertical-align:middle}.org .lg{width:16px;height:16px;border-radius:3px;font-size:10px}.site{display:block;font-size:14px;margin-top:3px}.cb{display:block;font-size:13px;color:#bfd8e4;margin-top:4px}.chip{display:inline-block;margin:3px 5px 2px 0;padding:0 7px;border:1px solid var(--s1);font-size:12.5px;line-height:20px}.chip.down{border-color:var(--critical);color:var(--ink2)}
 .chg{font-size:13px;margin-top:4px;padding-left:8px;border-left:2px solid var(--warning)}
 .fault{padding:12px 0;border-top:1px solid var(--grid)}.fault .row{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .fault ul{margin:4px 0 0;padding:0;list-style:none;font-size:14px}.fault li{margin-top:4px}

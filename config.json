@@ -42,17 +42,17 @@
       { "id": "hinet1", "icon": "hinet", "name": "中華電信 HiNet", "ip": "168.95.1.1", "group": "tw" },
       { "id": "hinet2", "icon": "hinet", "name": "中華電信 HiNet 2", "ip": "168.95.192.1", "group": "tw" },
       { "id": "quad101", "icon": "twnic", "name": "TWNIC Quad101", "ip": "101.101.101.101", "group": "tw" },
-      { "id": "cloudflare", "icon": "cloudflare", "name": "Cloudflare", "ip": "1.1.1.1", "group": "global" },
-      { "id": "google", "icon": "google", "name": "Google", "ip": "8.8.8.8", "group": "global" },
-      { "id": "quad9", "icon": "quad9", "name": "Quad9", "ip": "9.9.9.9", "group": "global" },
-      { "id": "opendns", "icon": "opendns", "name": "OpenDNS", "ip": "208.67.222.222", "group": "global" }
+      { "id": "cloudflare", "icon": "cloudflare", "org": "Cloudflare", "name": "Cloudflare", "ip": "1.1.1.1", "group": "global" },
+      { "id": "google", "icon": "google", "org": "Google", "name": "Google", "ip": "8.8.8.8", "group": "global", "locate": "google" },
+      { "id": "quad9", "icon": "quad9", "org": "Quad9", "name": "Quad9", "ip": "9.9.9.9", "group": "global" },
+      { "id": "opendns", "icon": "opendns", "org": "OpenDNS", "name": "OpenDNS", "ip": "208.67.222.222", "group": "global", "locate": "opendns" }
     ],
     "authoritative": [
-      { "id": "root-a", "icon": "verisign", "name": "根伺服器 A（Verisign）", "ip": "198.41.0.4", "zone": "com" },
-      { "id": "root-k", "icon": "ripe", "name": "根伺服器 K（RIPE）", "ip": "193.0.14.129", "zone": "com" },
-      { "id": "root-m", "icon": "wide", "name": "根伺服器 M（WIDE）", "ip": "202.12.27.33", "zone": "com" },
-      { "id": "gtld-a", "icon": "verisign", "name": ".com 頂級網域", "ip": "192.5.6.30", "zone": "google.com" },
-      { "id": "tw-tld", "icon": "twnic", "name": ".tw 頂級網域", "host": "a.dns.tw", "zone": "gov.tw" }
+      { "id": "root-a", "icon": "verisign", "org": "Verisign", "name": "根伺服器 A（Verisign）", "ip": "198.41.0.4", "zone": "com" },
+      { "id": "root-k", "icon": "ripe", "org": "RIPE NCC", "name": "根伺服器 K（RIPE）", "ip": "193.0.14.129", "zone": "com" },
+      { "id": "root-m", "icon": "wide", "org": "WIDE", "name": "根伺服器 M（WIDE）", "ip": "202.12.27.33", "zone": "com" },
+      { "id": "gtld-a", "icon": "verisign", "org": "Verisign", "name": ".com 頂級網域", "ip": "192.5.6.30", "zone": "google.com" },
+      { "id": "tw-tld", "icon": "twnic", "org": "TWNIC", "name": ".tw 頂級網域", "host": "a.dns.tw", "zone": "gov.tw" }
     ]
   },
   "blocking": {

@@ -34,7 +34,7 @@ async function loadState() {
   document.title = `${v.level === 'good' || v.level === 'learning' ? '' : '⚠ '}${v.title}｜NetWatch`;
   $('#ver').textContent = `v${state.version}`;
   $('#meta').textContent = `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
-  renderFaults(); renderRoutes(); renderServices(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderRegions(); paintCables();
+  renderFaults(); renderDnsMap(); renderRoutes(); renderServices(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderRegions(); paintCables();
 }
 
 const srcErr = k => state.sources[k].error ? `<p class="err">更新失敗：${esc(state.sources[k].error)}。${state.sources[k].ts ? `顯示 ${when(state.sources[k].ts)} 的資料。` : ''}</p>` : '';
@@ -103,7 +103,20 @@ $('#svclist').addEventListener('click', e => {
 });
 
 // ---------- 路由 ----------
-let picked = null;
+const segHtml = segs => segs.map(s => `<span class="org">${logo({ icon: s.icon, name: s.org })}<b>${esc(s.org)}</b></span>${s.places.length ? ` ${s.places.map(p => esc(p.name)).join('、')}` : ''}`).join('<i>→</i>');
+const cableName = id => state.cables.find(c => c.id === id)?.name ?? id;
+const CC = { jp: '日本', kr: '韓國', hk: '香港', cn: '中國', sg: '新加坡', us: '美國', au: '澳洲', eu: '歐洲', de: '德國', gb: '英國', fr: '法國', nl: '荷蘭' };
+/** 可能經過的海纜；只是推估，因此固定附上依據 */
+function cableHtml(c, open) {
+  if (!c) return '';
+  if (c.via === 'tw') return '<span class="cb">在台灣境內回應，不需要經過國際海纜</span>';
+  if (!c.via) return '<span class="cb">沒有看到境外節點，無法推估海纜</span>';
+  const to = CC[c.via] ?? c.via.toUpperCase();
+  if (!c.ok.length && !c.cut.length) return `<span class="cb">台灣沒有直達${to}的海纜，無法推估</span>`;
+  if (!open) return `<span class="cb">出境到${to}，可能走 ${c.ok.length} 條海纜${c.cut.length ? `，另有 ${c.cut.length} 條斷纜中` : ''}</span>`;
+  return `<span class="cb"><strong>可能的海纜（台灣到${to}）</strong><br>${c.ok.map(id => `<span class="chip">${esc(cableName(id))}</span>`).join('') || '沒有未斷纜的直達系統'}${c.cut.length ? `<br><strong>斷纜中，可能性低</strong><br>${c.cut.map(id => `<span class="chip down">${esc(cableName(id))}</span>`).join('')}` : ''}<br><span class="muted">${c.basis === 'trace' ? '依路由看到的第一個境外地點推估' : c.basis === 'site' ? '依 DNS 回報的機房位置推估' : '路由沒有看到境外節點，以目的地推估'}，無法確認實際走哪一條。</span></span>`;
+}
+let picked = null, pickedDns = null, side = 'faults';
 const DAY = 864e5;
 function renderRoutes() {
   const box = $('#routes'), focus = document.activeElement?.dataset?.route, top = box.scrollTop, rs = state.routes ?? {};
@@ -112,31 +125,70 @@ function renderRoutes() {
     const items = r.targets.filter(t => rs[t.id]);
     return items.length ? `<p class="sub">${esc(r.name)}</p>${items.map(t => {
       const x = rs[t.id], c = x.changes[0], abroad = x.segments.some(s => s.places.some(p => p.cc !== 'tw'));
-      return `<button class="route" data-route="${t.id}" aria-pressed="${picked === t.id}"><span class="row"><strong>${esc(t.name)}</strong><span class="muted">${x.pending ? '疑似改道，複查中' : x.multi ? '多重路徑' : c && Date.now() - c.at < DAY ? `${when(c.at)} 改道` : ''}</span></span>
-        <span class="segs" style="display:block">${x.segments.map(s => `<b>${esc(s.org)}</b>${s.places.length ? ` ${s.places.map(p => esc(p.name)).join('、')}` : ''}`).join('<i>→</i>')}${abroad || x.segments.length > 1 ? '' : '<i>→</i><span class="muted">之後的節點不回應</span>'}</span>
-        ${c && Date.now() - c.at < 7 * DAY ? `<span class="chg" style="display:block">原本 ${esc(c.from)}<br>現在 ${esc(c.to)}</span>` : ''}</button>`;
+      return `<button class="route" data-route="${t.id}" aria-pressed="${picked === t.id}"><span class="row"><strong class="wl">${logo(t)}${esc(t.name)}</strong><span class="muted">${x.pending ? '疑似改道，複查中' : x.multi ? '多重路徑' : c && Date.now() - c.at < DAY ? `${when(c.at)} 改道` : ''}</span></span>
+        <span class="segs" style="display:block">${segHtml(x.segments)}${abroad || x.segments.length > 1 ? '' : '<i>→</i><span class="muted">之後的節點不回應</span>'}</span>
+        ${c && Date.now() - c.at < 7 * DAY ? `<span class="chg" style="display:block">原本 ${esc(c.from)}<br>現在 ${esc(c.to)}</span>` : ''}${cableHtml(x.cables, picked === t.id)}</button>`;
     }).join('')}` : '';
   }).join('')}`;
   box.scrollTop = top; if (focus) box.querySelector(`[data-route="${focus}"]`)?.focus();
   drawRoute(false);
 }
 function drawRoute(fly) {
-  const x = picked && state.routes?.[picked]; if (!globe) return;
-  if (!x) return globe.setRoute(null);
+  if (!globe) return;
+  if (side === 'dnsmap') return drawDns(fly);
+  const x = side === 'routes' && picked && state.routes?.[picked];
+  if (!x) return globe.setRoutes(null);
   const r = state.regions.find(q => q.targets.some(t => t.id === picked)), pts = [{ name: '台灣', at: NODE_AT.tw }];
   for (const p of x.segments.flatMap(s => s.places)) if (p.at && p.name !== pts.at(-1).name) pts.push(p);
   // 端點與最後一個已知城市相距很近時，不重複標示
   const e = NODE_AT[r.id], l = pts.at(-1).at; if (e && Math.hypot(e[0] - l[0], e[1] - l[1]) > 6) pts.push({ name: r.name, at: e });
-  globe.setRoute(pts, fly);
+  const own = r.targets.find(t => t.id === picked); if (own.icon) pts[pts.length - 1] = { ...pts.at(-1), icons: [own.icon] };
+  globe.setRoutes([pts], fly, [...x.cables.ok, ...x.cables.cut]);
 }
+// ---------- 對外 DNS ----------
+const dnsState = id => state.dns.find(d => d.id === id);
+function renderDnsMap() {
+  const box = $('#dnsmap'), list = state.dnsPaths ?? [], done = list.filter(d => d.at), focus = document.activeElement?.dataset?.dnsp, top = box.scrollTop;
+  const home = done.filter(d => d.cables.via === 'tw').length, away = done.filter(d => d.cables.via && d.cables.via !== 'tw').length;
+  box.innerHTML = `<h2>${!done.length ? '對外 DNS：首次追蹤中' : `${home} 台在台灣境內，${away} 台要出國${done.length > home + away ? `，${done.length - home - away} 台無法確認` : ''}`}</h2><p class="note">${done.length < list.length && done.length ? `已完成 ${done.length}／${list.length}。` : ''}同一個 DNS 位址在世界各地都有機房，這裡顯示你實際連到的那一個，由業者自己回報。點選可查看路徑與可能的海纜。</p>${done.map(d => {
+    const s = dnsState(d.id), open = pickedDns === d.id;
+    return `<button class="route" data-dnsp="${d.id}" aria-pressed="${open}"><span class="row"><strong class="wl">${logo(d)}${esc(d.name)}</strong><span class="muted">${d.pending ? '疑似換機房，複查中' : s?.ms != null ? ms(s.ms) : ''}</span></span>
+      <span class="site">${s && s.state !== 'ok' && s.state !== 'learning' ? badge(s.state) + ' ' : ''}${d.place?.name ? `${esc(d.place.name)}機房` : '業者沒有提供機房位置'}</span>
+      <span class="segs" style="display:block">${segHtml(d.segments)}</span>${cableHtml(d.cables, open)}</button>`;
+  }).join('')}`;
+  box.scrollTop = top; if (focus) box.querySelector(`[data-dnsp="${focus}"]`)?.focus({ preventScroll: true });
+}
+function drawDns(fly) {
+  const list = (state.dnsPaths ?? []).filter(d => d.at && (!pickedDns || d.id === pickedDns)), cables = new Set();
+  const routes = list.map(d => {
+    for (const id of [...d.cables.ok, ...d.cables.cut]) cables.add(id);
+    const pts = [{ name: '台灣', at: NODE_AT.tw }];
+    for (const p of d.segments.flatMap(s => s.places)) if (p.at && p.cc !== 'tw' && p.name !== pts.at(-1).name) pts.push({ name: p.name, at: p.at });
+    if (d.place?.at && d.place.cc !== 'tw' && d.place.name !== pts.at(-1).name) pts.push({ name: d.place.name, at: d.place.at });
+    pts[pts.length - 1] = { ...pts.at(-1), icons: d.icon ? [d.icon] : [] };
+    return pts;
+  });
+  globe.setRoutes(routes, fly, [...cables]);
+}
+$('#dnsmap').addEventListener('click', e => {
+  const b = e.target.closest('[data-dnsp]'); if (!b) return;
+  pickedDns = pickedDns === b.dataset.dnsp ? null : b.dataset.dnsp;
+  renderDnsMap(); $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false)); drawRoute(true);
+});
 $('#routes').addEventListener('click', e => {
   const b = e.target.closest('[data-route]'); if (!b) return;
   picked = picked === b.dataset.route ? null : b.dataset.route;
-  for (const x of $('#routes').querySelectorAll('[data-route]')) x.setAttribute('aria-pressed', x.dataset.route === picked);
+  renderRoutes();
   if (picked) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
   drawRoute(true);
 });
-$('#tabs').addEventListener('click', e => { const p = e.target.dataset.p; if (!p) return; press($('#tabs'), e.target); for (const id of ['faults', 'routes']) $('#' + id).hidden = id !== p; if (p === 'faults') { picked = null; renderRoutes(); } });
+$('#tabs').addEventListener('click', e => {
+  const p = e.target.dataset.p; if (!p) return;
+  press($('#tabs'), e.target); side = p;
+  for (const id of ['faults', 'routes', 'dnsmap']) $('#' + id).hidden = id !== p;
+  drawRoute(p === 'dnsmap' || (p === 'routes' && !!picked));
+  if (p === 'dnsmap') $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
+});
 
 function renderDns() {
   const G = [['system', '本機設定'], ['tw', '台灣解析器'], ['global', '國際解析器'], ['auth', '根與頂級網域']];

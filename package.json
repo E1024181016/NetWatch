@@ -1,3 +1,3 @@
-{ "name": "netwatch", "version": "1.3.3", "private": true, "type": "module",
+{ "name": "netwatch", "version": "1.4.0", "private": true, "type": "module",
   "engines": { "node": ">=24" },
   "scripts": { "start": "node server.mjs", "test": "node --test" } }
