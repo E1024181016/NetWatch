@@ -181,7 +181,7 @@ function renderRegions() {
     el.dataset.s = r.state;
     const mine = cabs.filter(c => c.regions.includes(r.id)), out = mine.filter(c => bad.has(c.id));
     const focus = document.activeElement?.dataset?.t;
-    el.querySelector('.h').innerHTML = `<div class="rh"><h3>${esc(r.name)}</h3>${badge(r.state)}</div><div class="keys">${r.targets.map((t, i) => `<button data-t="${t.id}" title="${esc(t.host)}，點選以追蹤路由"><i class="ln k${i + 1}"></i><span class="nm">${esc(t.name)}</span>${t.reason ? `<span>${esc(t.reason)}</span>` : ''}${t.loss ? `<span>丟包 ${Math.round(t.loss * 100)}%</span>` : ''}<b>${ms(t.rtt)}</b></button>`).join('')}</div>`;
+    el.querySelector('.h').innerHTML = `<div class="rh"><h3>${esc(r.name)}</h3>${badge(r.state)}</div><div class="keys">${r.targets.map((t, i) => `<button data-t="${t.id}" title="${esc(t.host)}，點選以追蹤路由"><i class="ln k${i + 1}"></i>${logo(t)}<span class="nm">${esc(t.name)}</span>${t.reason ? `<span>${esc(t.reason)}</span>` : ''}${t.loss ? `<span>丟包 ${Math.round(t.loss * 100)}%</span>` : ''}<b>${ms(t.rtt)}</b></button>`).join('')}</div>`;
     if (focus) el.querySelector(`[data-t="${focus}"]`)?.focus();
     el.querySelector('.note').textContent = r.domestic ? '用來區分本地問題與國際問題' : mine.length ? `直連海纜 ${mine.length} 條，${out.length ? `其中 ${out.length} 條斷纜` : '無斷纜通報'}` : '經由其他國家轉接';
   }
@@ -232,10 +232,10 @@ async function loadHist() { try { hist = await api(`/api/history?hours=${hours}`
 $('#regions').addEventListener('click', async e => {
   const b = e.target.closest('[data-t]'); if (!b) return;
   const t = state.regions.flatMap(r => r.targets).find(x => x.id === b.dataset.t), body = $('#tracebody');
-  body.innerHTML = `<h2>到${esc(t.name)}的路由</h2><p>追蹤中，最長約 40 秒。</p>`; $('#trace').showModal();
+  body.innerHTML = `<h2 class="wl">${logo(t)}到${esc(t.name)}的路由</h2><p>追蹤中，最長約 40 秒。</p>`; $('#trace').showModal();
   try {
     const r = await api(`/api/trace?id=${t.id}`, { method: 'POST' });
-    body.innerHTML = `<h2>到${esc(t.name)}的路由</h2><p class="note">${esc(r.ip)}</p><table><thead><tr><th>跳</th><th>位址</th><th class="num">延遲</th></tr></thead>${r.hops.map(h => `<tr><td>${h.hop}</td><td>${h.ip ? `<code>${esc(h.ip)}</code>` : '<span class="muted">未回應</span>'}</td><td class="num">${h.ms == null ? '' : ms(h.ms)}</td></tr>`).join('')}</table><p class="note">延遲突然增加約 30 ms 以上的那一跳，通常就是跨海段。中間節點未回應屬常見設定，不代表故障。</p>`;
+    body.innerHTML = `<h2 class="wl">${logo(t)}到${esc(t.name)}的路由</h2><p class="note">${esc(r.ip)}</p><table><thead><tr><th>跳</th><th>位址</th><th class="num">延遲</th></tr></thead>${r.hops.map(h => `<tr><td>${h.hop}</td><td>${h.ip ? `<code>${esc(h.ip)}</code>` : '<span class="muted">未回應</span>'}</td><td class="num">${h.ms == null ? '' : ms(h.ms)}</td></tr>`).join('')}</table><p class="note">延遲突然增加約 30 ms 以上的那一跳，通常就是跨海段。中間節點未回應屬常見設定，不代表故障。</p>`;
   } catch (err) { body.innerHTML = `<h2>路由追蹤失敗</h2><p>${esc(err.message)}</p>`; }
 });
 

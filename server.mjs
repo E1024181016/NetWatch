@@ -94,7 +94,7 @@ function evaluate() {
   // 只看最近的資料，避免重啟後拿停機前的結果來判斷
   const since = Date.now() - cfg.probeIntervalSec * 12e3, dSince = Date.now() - cfg.dnsIntervalSec * 6e3;
   const regions = cfg.regions.map(r => {
-    const ts = r.targets.map(t => ({ id: t.id, name: t.name, host: t.host, ip: mem.ips[t.id], ...A.evaluateTarget(db.recentProbes(t.id, since), mem.base.get(t.id)) }));
+    const ts = r.targets.map(t => ({ id: t.id, name: t.name, icon: logo(t.icon), host: t.host, ip: mem.ips[t.id], ...A.evaluateTarget(db.recentProbes(t.id, since), mem.base.get(t.id)) }));
     return { id: r.id, name: r.name, domestic: !!r.domestic, state: A.evaluateRegion(ts.map(t => t.state)), targets: ts };
   });
   const dns = resolvers.map(r => ({ id: r.id, name: r.name, ip: r.ip, group: r.group, icon: logo(r.icon), system: !!r.system, ...A.evaluateDns(db.recentDns(r.id, dSince), mem.dnsBase.get(r.id)) }));

@@ -8,33 +8,33 @@
   "webhookUrl": "",
   "regions": [
     { "id": "tw", "name": "台灣境內", "domestic": true, "targets": [
-      { "id": "tw-hinet", "name": "中華電信", "host": "speed.hinet.net" },
-      { "id": "tw-twnic", "name": "TWNIC", "host": "www.twnic.tw" },
-      { "id": "tw-ntu", "name": "臺灣大學", "host": "www.ntu.edu.tw" } ] },
+      { "id": "tw-hinet", "icon": "hinet", "name": "中華電信", "host": "speed.hinet.net" },
+      { "id": "tw-twnic", "icon": "twnic", "name": "TWNIC", "host": "www.twnic.tw" },
+      { "id": "tw-ntu", "icon": "ntu", "name": "臺灣大學", "host": "www.ntu.edu.tw" } ] },
     { "id": "jp", "name": "日本", "targets": [
-      { "id": "jp-aws", "name": "AWS 東京", "host": "ec2.ap-northeast-1.amazonaws.com" },
-      { "id": "jp-vultr", "name": "Vultr 東京", "host": "hnd-jp-ping.vultr.com" } ] },
+      { "id": "jp-aws", "icon": "aws", "name": "AWS 東京", "host": "ec2.ap-northeast-1.amazonaws.com" },
+      { "id": "jp-vultr", "icon": "vultr", "name": "Vultr 東京", "host": "hnd-jp-ping.vultr.com" } ] },
     { "id": "kr", "name": "韓國", "targets": [
-      { "id": "kr-aws", "name": "AWS 首爾", "host": "ec2.ap-northeast-2.amazonaws.com" },
-      { "id": "kr-vultr", "name": "Vultr 首爾", "host": "sel-kor-ping.vultr.com" } ] },
+      { "id": "kr-aws", "icon": "aws", "name": "AWS 首爾", "host": "ec2.ap-northeast-2.amazonaws.com" },
+      { "id": "kr-vultr", "icon": "vultr", "name": "Vultr 首爾", "host": "sel-kor-ping.vultr.com" } ] },
     { "id": "hk", "name": "香港", "targets": [
-      { "id": "hk-aws", "name": "AWS 香港", "host": "ec2.ap-east-1.amazonaws.com" },
-      { "id": "hk-ali", "name": "阿里雲香港", "host": "oss-cn-hongkong.aliyuncs.com" } ] },
+      { "id": "hk-aws", "icon": "aws", "name": "AWS 香港", "host": "ec2.ap-east-1.amazonaws.com" },
+      { "id": "hk-ali", "icon": "aliyun", "name": "阿里雲香港", "host": "oss-cn-hongkong.aliyuncs.com" } ] },
     { "id": "cn", "name": "中國大陸", "targets": [
-      { "id": "cn-sha", "name": "阿里雲上海", "host": "oss-cn-shanghai.aliyuncs.com" },
-      { "id": "cn-szx", "name": "阿里雲深圳", "host": "oss-cn-shenzhen.aliyuncs.com" } ] },
+      { "id": "cn-sha", "icon": "aliyun", "name": "阿里雲上海", "host": "oss-cn-shanghai.aliyuncs.com" },
+      { "id": "cn-szx", "icon": "aliyun", "name": "阿里雲深圳", "host": "oss-cn-shenzhen.aliyuncs.com" } ] },
     { "id": "sg", "name": "新加坡", "targets": [
-      { "id": "sg-aws", "name": "AWS 新加坡", "host": "ec2.ap-southeast-1.amazonaws.com" },
-      { "id": "sg-vultr", "name": "Vultr 新加坡", "host": "sgp-ping.vultr.com" } ] },
+      { "id": "sg-aws", "icon": "aws", "name": "AWS 新加坡", "host": "ec2.ap-southeast-1.amazonaws.com" },
+      { "id": "sg-vultr", "icon": "vultr", "name": "Vultr 新加坡", "host": "sgp-ping.vultr.com" } ] },
     { "id": "us", "name": "美國西岸", "targets": [
-      { "id": "us-aws", "name": "AWS 奧勒岡", "host": "ec2.us-west-2.amazonaws.com" },
-      { "id": "us-vultr", "name": "Vultr 洛杉磯", "host": "lax-ca-us-ping.vultr.com" } ] },
+      { "id": "us-aws", "icon": "aws", "name": "AWS 奧勒岡", "host": "ec2.us-west-2.amazonaws.com" },
+      { "id": "us-vultr", "icon": "vultr", "name": "Vultr 洛杉磯", "host": "lax-ca-us-ping.vultr.com" } ] },
     { "id": "au", "name": "澳洲", "targets": [
-      { "id": "au-aws", "name": "AWS 雪梨", "host": "ec2.ap-southeast-2.amazonaws.com" },
-      { "id": "au-vultr", "name": "Vultr 雪梨", "host": "syd-au-ping.vultr.com" } ] },
+      { "id": "au-aws", "icon": "aws", "name": "AWS 雪梨", "host": "ec2.ap-southeast-2.amazonaws.com" },
+      { "id": "au-vultr", "icon": "vultr", "name": "Vultr 雪梨", "host": "syd-au-ping.vultr.com" } ] },
     { "id": "eu", "name": "歐洲", "targets": [
-      { "id": "eu-aws", "name": "AWS 法蘭克福", "host": "ec2.eu-central-1.amazonaws.com" },
-      { "id": "eu-vultr", "name": "Vultr 法蘭克福", "host": "fra-de-ping.vultr.com" } ] }
+      { "id": "eu-aws", "icon": "aws", "name": "AWS 法蘭克福", "host": "ec2.eu-central-1.amazonaws.com" },
+      { "id": "eu-vultr", "icon": "vultr", "name": "Vultr 法蘭克福", "host": "fra-de-ping.vultr.com" } ] }
   ],
   "dns": {
     "domains": ["www.google.com", "www.youtube.com", "github.com", "www.cloudflare.com", "www.gov.tw"],

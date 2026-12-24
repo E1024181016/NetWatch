@@ -58,7 +58,7 @@ a{color:var(--glow)}
 #regions{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px}#regions .panel{margin:0;--k:9px;--c:var(--axis)}
 #regions .panel[data-s=down]{--c:var(--critical)}#regions .panel[data-s=degraded]{--c:var(--serious)}#regions .panel[data-s=partial]{--c:var(--warning)}
 .rh{display:flex;justify-content:space-between;align-items:center}
-.keys{display:flex;flex-direction:column;font-size:14px;margin:8px 0 4px;min-height:66px}
+.keys{display:flex;flex-direction:column;font-size:14px;margin:8px 0 4px;min-height:80px}
 .keys button{display:flex;align-items:center;gap:8px;text-align:left;padding:1px 0;color:var(--ink2)}.keys button:hover .nm{color:var(--glow);text-decoration:underline}
 .keys b{color:var(--ink);font-weight:600;font-size:16px;margin-left:auto;font-variant-numeric:tabular-nums}
 .chart{display:block;width:100%;height:130px}.chart text{font-size:11px;fill:var(--ink2);font-variant-numeric:tabular-nums}
