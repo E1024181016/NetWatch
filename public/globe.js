@@ -62,6 +62,8 @@ export class Globe {
   }
   /** 是否顯示海纜；看 DNS 時整層關閉，兩種畫面不混在一起 */
   showCables(on) { if (this.bare === !on) return; this.bare = !on; this.hot = null; this.dirty = true; }
+  /** 單獨突顯一條海纜，null 取消 */
+  focusCable(id) { if (this.focus === id) return; this.focus = id; this.dirty = true; }
   setData({ status, faults, nodes }) {
     this.status = status; this.sort();
     this.faults = faults.filter(f => f.at).map(f => ({ ...f, v: vec(f.at) }));
@@ -191,7 +193,7 @@ export class Globe {
       const s = this.status[c.id] ?? 'ok';
       g.beginPath(); for (const l of c.v) this.path(g, l);
       g.strokeStyle = C[s]; g.setLineDash(s === 'plan' ? [4, 5] : []);
-      const dim = !this.route ? 1 : !this.route.cables.has(c.id) ? .13 : s === 'cut' ? .6 : 1;
+      const dim = this.focus ? (c.id === this.focus ? 1 : .13) : !this.route ? 1 : !this.route.cables.has(c.id) ? .13 : s === 'cut' ? .6 : 1;
       if (s !== 'plan') { g.globalAlpha = .16 * dim; g.lineWidth = 7; g.stroke(); }
       g.globalAlpha = (s === 'plan' ? .7 : .95) * dim; g.lineWidth = s === 'ok' ? 1.4 : s === 'plan' ? 1 : 2.2; g.stroke();
       g.globalAlpha = 1;
@@ -277,7 +279,7 @@ export class Globe {
       const speed = Math.min(9, 5 / this.z), gap = Math.max(1.6, 16 / this.z);
       const halo = new Path2D(), core = new Path2D(), W = this.w, H = this.h; // 合併成兩次填色
       for (const f of this.flow) {
-        if ((this.status[f.c.id] ?? 'ok') !== 'ok' || (this.route && !this.route.cables.has(f.c.id))) continue;
+        if ((this.status[f.c.id] ?? 'ok') !== 'ok' || (this.focus ? f.c.id !== this.focus : this.route && !this.route.cables.has(f.c.id))) continue;
         for (let d = (t / 1000 * speed + f.seed * gap) % gap; d < f.total; d += gap) {
           let lo = 0, hi = f.len.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; f.len[m] <= d ? lo = m : hi = m; }
           const k = (d - f.len[lo]) / (f.len[hi] - f.len[lo] || 1), a = f.line[lo], b = f.line[hi], p = this.pr([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);

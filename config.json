@@ -39,9 +39,9 @@
   "dns": {
     "domains": ["www.google.com", "www.youtube.com", "github.com", "www.cloudflare.com", "www.gov.tw"],
     "resolvers": [
-      { "id": "hinet1", "icon": "hinet", "name": "中華電信 HiNet", "ip": "168.95.1.1", "group": "tw" },
-      { "id": "hinet2", "icon": "hinet", "name": "中華電信 HiNet 2", "ip": "168.95.192.1", "group": "tw" },
-      { "id": "quad101", "icon": "twnic", "name": "TWNIC Quad101", "ip": "101.101.101.101", "group": "tw" },
+      { "id": "hinet1", "icon": "hinet", "org": "中華電信", "site": "tw", "name": "中華電信 HiNet", "ip": "168.95.1.1", "group": "tw" },
+      { "id": "hinet2", "icon": "hinet", "org": "中華電信", "site": "tw", "name": "中華電信 HiNet 2", "ip": "168.95.192.1", "group": "tw" },
+      { "id": "quad101", "icon": "twnic", "org": "TWNIC", "site": "tw", "name": "TWNIC Quad101", "ip": "101.101.101.101", "group": "tw" },
       { "id": "cloudflare", "icon": "cloudflare", "org": "Cloudflare", "name": "Cloudflare", "ip": "1.1.1.1", "group": "global" },
       { "id": "google", "icon": "google", "org": "Google", "name": "Google", "ip": "8.8.8.8", "group": "global", "locate": "google" },
       { "id": "quad9", "icon": "quad9", "org": "Quad9", "name": "Quad9", "ip": "9.9.9.9", "group": "global" },

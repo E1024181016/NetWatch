@@ -2,7 +2,7 @@
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：1.5.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：1.6.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
 - 直接使用：到 [Releases](https://github.com/E1024181016/NetWatch/releases) 下載 `NetWatch-版本.exe`，雙擊即可，不需安裝 .NET 或 Node.js（Windows 10／11 64 位元）。設定與監測資料存於 `%LOCALAPPDATA%\NetWatch`，要移除時結束監測後刪除該資料夾與 EXE 即可
 - 從原始碼安裝：先安裝 Node.js 24 以上與 .NET 8 SDK，再執行 `desktop\build.bat` 產生 `NetWatch.exe`
@@ -26,7 +26,7 @@
 | 28 個常用服務（Facebook、LINE、YouTube 等） | HTTPS 分段計時，並讀取有提供的官方狀態 | 60 秒／5 分鐘 |
 | DNS 封鎖（CloudFront 等 16 個共用平台） | 向台灣的公共 DNS 查主網域與隨機子網域，比對 TWNIC 封鎖位址 | 180 秒 |
 | 警政署停止解析清單 | 政府資料開放平臺資料集 176455 | 每天 |
-| 到各服務的路徑 | 點選服務時現場追蹤，逐一列出節點、業者、位置與延遲；機房位置取自 CDN 標示 | 點選時（保留 5 分鐘） |
+| 到各服務與 DNS 的路徑 | 點選服務或 DNS 時現場追蹤，逐一列出節點、業者、位置與延遲；機房位置取自 CDN 標示 | 點選時（保留 5 分鐘） |
 | 這台電腦的流量 | 對外網路介面的位元組計數 | 10 秒 |
 | TPIX 交換中心流量 | 是方電訊公開的流量統計 | 5 分鐘 |
 | 對外 DNS 的實際機房與路徑 | DNS 業者回報的機房代號（CHAOS／TXT），搭配路由追蹤推估可能的海纜 | 15 分鐘 |

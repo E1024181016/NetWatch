@@ -34,7 +34,7 @@ async function loadState() {
   document.title = `${v.level === 'good' || v.level === 'learning' ? '' : '⚠ '}${v.title}｜NetWatch`;
   $('#ver').textContent = `v${state.version}`;
   $('#meta').textContent = `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
-  renderFaults(); renderDnsMap(); renderRoutes(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderRegions(); paintCables();
+  renderFaults(); renderSpecs(); renderDnsMap(); renderRoutes(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderRegions(); paintCables();
 }
 
 const srcErr = k => state.sources[k].error ? `<p class="err">更新失敗：${esc(state.sources[k].error)}。${state.sources[k].ts ? `顯示 ${when(state.sources[k].ts)} 的資料。` : ''}</p>` : '';
@@ -52,7 +52,7 @@ function renderFaults() {
     <p class="note">${f ? `<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部公告</a>，${f.updated ?? '日期不明'} 版` : '尚未取得官方資料'}</p>${srcErr('faults')}
     ${intl.length ? `<p class="sub">國際海纜</p>${intl.map(item).join('')}` : ''}${dom.length ? `<p class="sub">國內離島海纜</p>${dom.map(item).join('')}` : ''}
     ${f && !all.length ? '<p>官方清單目前沒有障礙。</p>' : ''}
-    <p class="sub">計畫性維修</p>${state.maintenance?.length ? state.maintenance.map(m => `<div class="fault"><h3>${esc(m.name)}</h3>${esc(m.detail)}<br><span class="muted">${esc(m.eta)}</span></div>`).join('') : `<p class="note">${state.maintenance ? '目前沒有公告。' : '尚未取得資料。'}</p>`}${specHtml()}`;
+    <p class="sub">計畫性維修</p>${state.maintenance?.length ? state.maintenance.map(m => `<div class="fault"><h3>${esc(m.name)}</h3>${esc(m.detail)}<br><span class="muted">${esc(m.eta)}</span></div>`).join('') : `<p class="note">${state.maintenance ? '目前沒有公告。' : '尚未取得資料。'}</p>`}`;
 }
 
 // ---------- 流量 ----------
@@ -66,10 +66,20 @@ function renderTraffic() {
 }
 const capText = c => c?.cap ? `${c.cap.tbps} Tbps${c.cap.more ? ' 以上' : ''}` : null;
 const capLine = c => `${c?.length ? `全長 ${esc(c.length.replace('km', '公里'))}，` : ''}${c?.cap ? `設計容量 ${capText(c)}（最多約每秒 ${size(c.cap.tbps / 8 * 1e12)}${c.cap.old ? '，早期數字，可能已擴充' : ''}）` : '設計容量未查到'}`;
-function specHtml() {
-  const list = state.cables.filter(c => !c.planned && c.regions?.length).sort((a, b) => (b.cap?.tbps ?? 0) - (a.cap?.tbps ?? 0));
-  return list.length ? `<p class="sub">國際海纜最多能傳多少</p><p class="note">這是整個系統的設計容量，不是現在的流量；各海纜的即時流量業者沒有公開。</p>${list.map(c => `<div class="fault"><h3>${esc(c.name)}</h3>${capLine(c)}${c.cap ? `　<a href="${esc(c.cap.src)}" target="_blank" rel="noopener">來源</a>` : ''}</div>`).join('')}` : '';
+function renderSpecs() {
+  const box = $('#specs'), focus = document.activeElement?.dataset?.cable, top = box.scrollTop, all = state.cables.filter(c => c.regions?.length);
+  const now = all.filter(c => !c.planned).sort((a, b) => (b.cap?.tbps ?? 0) - (a.cap?.tbps ?? 0)), plan = all.filter(c => c.planned).sort((a, b) => a.rfs - b.rfs);
+  const row = c => {
+    const fs = cableFaults(c.id), cut = fs.some(f => f.kind === 'cut'), on = pickedCable === c.id;
+    const cell = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+    return `<div class="spec${on ? ' on' : ''}"><button data-cable="${c.id}" aria-pressed="${on}"><strong>${esc(c.name)}</strong><span class="st">${c.planned ? `<span class="muted">規劃中</span>` : `${icon(cut ? 'critical' : fs.length ? 'warning' : 'good')}${cut ? '斷纜' : fs.length ? '部分受損' : '無通報'}`}</span></button>
+      <dl>${cell('設計容量', c.cap ? `<b>${capText(c)}</b>` : '未查到')}${cell('最多每秒', c.cap ? `約 ${size(c.cap.tbps / 8 * 1e12)}` : '—')}${cell('全長', c.length ? esc(c.length.replace('km', '公里')) : '未查到')}${cell(c.planned ? '預計啟用' : '啟用', `${c.rfs} 年`)}</dl>
+      <span class="muted">台灣直達${c.regions.map(r => CC[r] ?? r).join('、')}${c.cap?.old ? '；容量為早期數字，可能已擴充' : ''}${c.cap ? `　<a href="${esc(c.cap.src)}" target="_blank" rel="noopener">來源</a>` : ''}</span></div>`;
+  };
+  box.innerHTML = `<h2>${now.length} 條國際海纜連到台灣</h2><p class="note">設計容量是整個系統最多能傳的量，不是現在的流量；各海纜的即時流量業者沒有公開。點選可在地球上單獨顯示。</p>${now.map(row).join('')}${plan.length ? `<p class="sub">規劃中</p>${plan.map(row).join('')}` : ''}`;
+  box.scrollTop = top; if (focus) box.querySelector(`[data-cable="${focus}"]`)?.focus({ preventScroll: true });
 }
+$('#specs').addEventListener('click', e => { const b = e.target.closest('[data-cable]'); if (!b) return; pickedCable = pickedCable === b.dataset.cable ? null : b.dataset.cable; renderSpecs(); drawRoute(false); });
 
 // ---------- 分頁 ----------
 const PAGES = ['overview', 'services', 'latency', 'dns', 'events'];
@@ -131,7 +141,7 @@ function cableHtml(c, open) {
   if (!open) return `<span class="cb">出境到${to}，可能走 ${c.ok.length} 條海纜${c.cut.length ? `，另有 ${c.cut.length} 條斷纜中` : ''}</span>`;
   return `<span class="cb"><strong>可能的海纜（台灣到${to}）</strong><br>${c.ok.map(id => `<span class="chip">${esc(cableName(id))}</span>`).join('') || '沒有未斷纜的直達系統'}${c.cut.length ? `<br><strong>斷纜中，可能性低</strong><br>${c.cut.map(id => `<span class="chip down">${esc(cableName(id))}</span>`).join('')}` : ''}<br><span class="muted">${c.basis === 'trace' ? '依路由看到的第一個境外地點推估' : c.basis === 'site' ? '依 DNS 回報的機房位置推估' : '路由沒有看到境外節點，以目的地推估'}，無法確認實際走哪一條。</span></span>`;
 }
-let picked = null, pickedDns = null, side = 'faults', svcSel = null, svcRes = null, svcErr = null, svcReq = 0;
+let picked = null, pickedDns = null, side = 'faults', svcSel = null, svcRes = null, svcErr = null, svcReq = 0, pickedCable = null, dnsRes = null, dnsErr = null, dnsReq = 0;
 const DAY = 864e5;
 function renderRoutes() {
   const box = $('#routes'), focus = document.activeElement?.dataset?.route, top = box.scrollTop, rs = state.routes ?? {};
@@ -150,6 +160,7 @@ function renderRoutes() {
 }
 function drawRoute(fly) {
   if (!globe) return;
+  globe.focusCable(side === 'specs' ? pickedCable : null);
   globe.showCables(!['dnsmap', 'svcpath'].includes(side));
   if (side === 'svcpath') return drawSvc(fly);
   if (side === 'dnsmap') return drawDns(fly);
@@ -169,32 +180,40 @@ function openService(id, fresh) {
   api(`/api/svcpath?id=${id}${fresh ? '&fresh=1' : ''}`, { method: 'POST' }).then(r => { if (n !== svcReq) return; if (r.error) svcErr = r.error; else svcRes = r; }, e => { if (n === svcReq) svcErr = e.message; })
     .then(() => { if (n === svcReq) { renderSvcPath(); drawRoute(true); } });
 }
+/** 逐一列出節點；end 為目的地延遲的備用值 */
+function hopsHtml(s, r, end, alive) {
+  const hops = []; let last = 0;
+  for (const h of r.hops) {
+    if (h.ttl > last + 1) hops.push(`<li class="gap">第 ${last + 1}${h.ttl > last + 2 ? `–${h.ttl - 1}` : ''} 個節點沒有回應</li>`);
+    last = h.ttl; const where = h.end ? r.place?.name : h.place;
+    hops.push(`<li class="${h.end ? 'end' : ''}"><span class="row"><span class="org">${h.local ? '<b>自家或電信商內部網路</b>' : `${logo(h.end ? s : { icon: h.icon, name: h.org ?? '?' })}<b>${esc(h.end ? s.name : h.org ?? '未知業者')}</b>`}${where ? ` ${esc(where)}` : ''}</span><span class="num">${h.ms == null ? '—' : ms(h.ms)}</span></span><span class="muted">${esc(h.host && !h.local ? h.host : h.ip)}</span></li>`);
+  }
+  if (!r.reached) hops.push(`<li class="gap">之後的節點不回應</li><li class="end"><span class="row"><span class="org">${logo(s)}<b>${esc(s.name)}</b>${r.place ? ` ${esc(r.place.name)}` : ''}</span><span class="num">${end != null ? ms(end) : '—'}</span></span><span class="muted">${esc(r.ip)}${alive ? '，不回應追蹤，但連得上' : '，連不上'}</span></li>`);
+  return `<ol class="hops"><li><b>這台電腦</b></li>${hops.join('')}</ol><p class="note">${when(r.at)} 追蹤。「—」表示該節點不回應延遲量測，不代表故障；中間節點比後面慢也屬正常。</p>`;
+}
 function renderSvcPath() {
   const box = $('#svcpath'), s = state.services.find(x => x.id === svcSel), top = box.scrollTop, a = document.activeElement, key = box.contains(a) ? ['svcgo', 'act'].find(k => a.dataset[k]) : null, sel = key && `[data-${key}="${a.dataset[key]}"]`;
   const pick = `<div class="picks">${state.services.map(x => `<button data-svcgo="${x.id}" title="${esc(x.name)}" aria-label="${esc(x.name)}" aria-pressed="${x.id === svcSel}">${logo(x)}</button>`).join('')}</div>`;
   let body = '<p class="note">選一個服務，查看從這台電腦到它的實際路徑。</p>';
   if (s) {
-    const r = svcRes, hops = []; let last = 0;
-    for (const h of r?.hops ?? []) {
-      if (h.ttl > last + 1) hops.push(`<li class="gap">第 ${last + 1}${h.ttl > last + 2 ? `–${h.ttl - 1}` : ''} 個節點沒有回應</li>`);
-      last = h.ttl; const where = h.end ? r.place?.name : h.place;
-      hops.push(`<li class="${h.end ? 'end' : ''}"><span class="row"><span class="org">${h.local ? '<b>自家或電信商內部網路</b>' : `${logo(h.end ? s : { icon: h.icon, name: h.org ?? '?' })}<b>${esc(h.end ? s.name : h.org ?? '未知業者')}</b>`}${where ? ` ${esc(where)}` : ''}</span><span class="num">${h.ms == null ? '—' : ms(h.ms)}</span></span><span class="muted">${esc(h.host && !h.local ? h.host : h.ip)}</span></li>`);
-    }
-    if (r && !r.reached) hops.push(`<li class="gap">之後的節點不回應</li><li class="end"><span class="row"><span class="org">${logo(s)}<b>${esc(s.name)}</b>${r.place ? ` ${esc(r.place.name)}` : ''}</span><span class="num">${s.last?.tcp != null ? ms(s.last.tcp) : '—'}</span></span><span class="muted">${esc(r.ip)}${r.connected ? '，不回應追蹤，但服務連得上' : '，連不上'}</span></li>`);
-    body = `<h2 class="wl">${logo(s)}${esc(s.name)}</h2><p>${badge(s.state, esc(s.label))}</p>${svcErr ? `<p class="err">${esc(svcErr)}</p>` : !r ? '<p class="note">正在追蹤到目的地的每個節點，約需 5 到 15 秒。</p>' : `<p class="site">${r.place ? `由${esc(r.place.name)}的機房服務` : '業者沒有標示機房位置'}${r.connected ? '' : '；目前連不上，以下是封包能走到的地方'}</p><p class="segs">${segHtml(r.segments)}</p><ol class="hops"><li><b>這台電腦</b></li>${hops.join('')}</ol><p class="note">${when(r.at)} 追蹤。「—」表示該節點不回應延遲量測，不代表故障；中間節點比後面慢也屬正常。</p>${cableHtml(r.cables, true)}`}
+    const r = svcRes;
+    body = `<h2 class="wl">${logo(s)}${esc(s.name)}</h2><p>${badge(s.state, esc(s.label))}</p>${svcErr ? `<p class="err">${esc(svcErr)}</p>` : !r ? '<p class="note">正在追蹤到目的地的每個節點，約需 5 到 15 秒。</p>' : `<p class="site">${r.place ? `由${esc(r.place.name)}的機房服務` : '業者沒有標示機房位置'}${r.connected ? '' : '；目前連不上，以下是封包能走到的地方'}</p><p class="segs">${segHtml(r.segments)}</p>${hopsHtml(s, r, s.last?.tcp, r.connected)}${cableHtml(r.cables, true)}`}
       <div class="seg acts">${r || svcErr ? '<button data-act="again">重新追蹤</button>' : ''}<button data-act="detail">連線階段與官方公告</button></div>`;
   }
   box.innerHTML = pick + body; box.scrollTop = top; if (sel) box.querySelector(sel)?.focus({ preventScroll: true });
 }
 function drawSvc(fly) {
-  const r = svcRes, s = state.services.find(x => x.id === svcSel); if (!r || !s) return globe.setRoutes(null);
+  const s = state.services.find(x => x.id === svcSel);
+  svcRes && s ? drawPath(s, svcRes, s.last?.tcp, fly) : globe.setRoutes(null);
+}
+function drawPath(s, r, alt, fly) {
   const pts = [{ key: 'tw', name: '台灣', at: NODE_AT.tw }];
   for (const h of r.hops) {
     if (!h.place || h.cc === 'tw' || h.end) continue;
     const at = h.at ?? NODE_AT[h.cc]; if (!at) continue;
     const l = pts.at(-1); if (l.key === h.place) { if (h.ms != null) l.ms = Math.min(l.ms ?? Infinity, h.ms); } else pts.push({ key: h.place, name: h.place, at, ms: h.ms });
   }
-  const d = r.place, at = d && (d.at ?? NODE_AT[d.cc]), end = r.hops.find(h => h.end)?.ms ?? s.last?.tcp ?? null;
+  const d = r.place, at = d && (d.at ?? NODE_AT[d.cc]), end = r.hops.find(h => h.end)?.ms ?? alt ?? null;
   // 台灣境內的機房與起點相距太近，合併成一點
   if (d?.cc === 'tw' && pts.length === 1) pts[0] = { ...pts[0], name: d.name, ms: end };
   else if (at && d.name !== pts.at(-1).key) pts.push({ key: d.name, name: d.name, at, ms: end });
@@ -212,15 +231,16 @@ const dnsState = id => state.dns.find(d => d.id === id);
 function renderDnsMap() {
   const box = $('#dnsmap'), list = state.dnsPaths ?? [], done = list.filter(d => d.at), focus = document.activeElement?.dataset?.dnsp, top = box.scrollTop;
   const home = done.filter(d => d.cables.via === 'tw').length, away = done.filter(d => d.cables.via && d.cables.via !== 'tw').length;
-  box.innerHTML = `<h2>${!done.length ? '對外 DNS：首次追蹤中' : `${home} 台在台灣境內，${away} 台要出國${done.length > home + away ? `，${done.length - home - away} 台無法確認` : ''}`}</h2><p class="note">${done.length < list.length && done.length ? `已完成 ${done.length}／${list.length}。` : ''}同一個 DNS 位址在世界各地都有機房，這裡顯示你實際連到的那一個，由業者自己回報。點選可單獨查看路徑。</p>${done.map(d => {
+  box.innerHTML = `<h2>${!done.length ? '對外 DNS：首次追蹤中' : `${home} 台在台灣境內，${away} 台要出國${done.length > home + away ? `，${done.length - home - away} 台無法確認` : ''}`}</h2><p class="note">${done.length < list.length && done.length ? `已完成 ${done.length}／${list.length}。` : ''}同一個 DNS 位址在世界各地都有機房，這裡顯示你實際連到的那一個，由業者自己回報。點選可查看每個節點。</p>${done.map(d => {
     const s = dnsState(d.id), open = pickedDns === d.id;
     return `<button class="route" data-dnsp="${d.id}" aria-pressed="${open}"><span class="row"><strong class="wl">${logo(d)}${esc(d.name)}</strong><span class="muted">${d.pending ? '疑似換機房，複查中' : s?.ms != null ? ms(s.ms) : ''}</span></span>
       <span class="site">${s && s.state !== 'ok' && s.state !== 'learning' ? badge(s.state) + ' ' : ''}${d.place?.name ? `${esc(d.place.name)}機房` : '業者沒有提供機房位置'}</span>
-      <span class="segs" style="display:block">${segHtml(d.segments)}</span>${open ? cableHtml(d.cables, true) : ''}</button>`;
+      <span class="segs" style="display:block">${segHtml(d.segments)}</span></button>${open ? `<div class="detail">${dnsErr ? `<p class="err">${esc(dnsErr)}</p>` : !dnsRes ? '<p class="note">正在追蹤每個節點，約需 5 到 15 秒。</p>' : hopsHtml(d, dnsRes, s?.ms, s?.ms != null)}${cableHtml(d.cables, true)}${dnsRes || dnsErr ? '<div class="seg acts"><button data-dnsagain>重新追蹤</button></div>' : ''}</div>` : ''}`;
   }).join('')}`;
   box.scrollTop = top; if (focus) box.querySelector(`[data-dnsp="${focus}"]`)?.focus({ preventScroll: true });
 }
 function drawDns(fly) {
+  const one = pickedDns && dnsRes && state.dnsPaths.find(d => d.id === pickedDns); if (one) return drawPath(one, dnsRes, dnsState(one.id)?.ms, fly);
   const list = (state.dnsPaths ?? []).filter(d => d.at && (!pickedDns || d.id === pickedDns));
   const routes = list.map(d => {
     const pts = [{ name: '台灣', at: NODE_AT.tw }];
@@ -232,10 +252,19 @@ function drawDns(fly) {
   globe.setRoutes(routes, fly);
 }
 $('#dnsmap').addEventListener('click', e => {
-  const b = e.target.closest('[data-dnsp]'); if (!b) return;
-  pickedDns = pickedDns === b.dataset.dnsp ? null : b.dataset.dnsp;
-  renderDnsMap(); $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false)); drawRoute(true);
+  if (e.target.closest('[data-dnsagain]')) return openDns(pickedDns, true);
+  const b = e.target.closest('[data-dnsp]'); if (b) openDns(pickedDns === b.dataset.dnsp ? null : b.dataset.dnsp);
 });
+function openDns(id, fresh) {
+  const n = ++dnsReq; pickedDns = id; dnsRes = dnsErr = null;
+  renderDnsMap(); setSide('dnsmap'); if (page() !== 'overview') location.hash = 'overview';
+  if (!id) return;
+  // 換頁後才有版面可以計算位置
+  setTimeout(() => { const el = $(`[data-dnsp="${id}"]`); if (el) $('#dnsmap').scrollTop += el.getBoundingClientRect().top - $('#dnsmap').getBoundingClientRect().top; }, 80);
+  api(`/api/svcpath?id=dns:${encodeURIComponent(id)}${fresh ? '&fresh=1' : ''}`, { method: 'POST' }).then(r => { if (n !== dnsReq) return; if (r.error) dnsErr = r.error; else dnsRes = r; }, e => { if (n === dnsReq) dnsErr = e.message; })
+    .then(() => { if (n === dnsReq) { renderDnsMap(); if (side === 'dnsmap') drawRoute(true); } });
+}
+$('#dnslist').addEventListener('click', e => { const b = e.target.closest('[data-dnsgo]'); if (b) openDns(b.dataset.dnsgo); });
 $('#routes').addEventListener('click', e => {
   const b = e.target.closest('[data-route]'); if (!b) return;
   picked = picked === b.dataset.route ? null : b.dataset.route;
@@ -247,10 +276,10 @@ $('#tabs').addEventListener('click', e => { if (e.target.dataset.p) setSide(e.ta
 const bare = p => p === 'dnsmap' || p === 'svcpath';
 function setSide(p) {
   const from = side; press($('#tabs'), $(`#tabs [data-p=${p}]`)); side = p;
-  $('#maptitle').textContent = { faults: '台灣海纜', routes: '對外路由', dnsmap: '對外 DNS', svcpath: '服務路徑' }[p];
+  $('#maptitle').textContent = { faults: '台灣海纜', specs: '海纜規格', routes: '對外路由', dnsmap: '對外 DNS', svcpath: '服務路徑' }[p];
   $('#map canvas').setAttribute('aria-label', bare(p) ? '網路路徑地球儀，清單見右側' : '連接台灣的海底電纜地球儀，清單見右側');
   for (const x of document.querySelectorAll('.mapsec [data-m]')) x.hidden = !x.dataset.m.split(' ').includes(p);
-  for (const id of ['faults', 'routes', 'dnsmap', 'svcpath']) $('#' + id).hidden = id !== p;
+  for (const id of ['faults', 'specs', 'routes', 'dnsmap', 'svcpath']) $('#' + id).hidden = id !== p;
   if (p === 'svcpath') renderSvcPath();
   drawRoute(bare(p) || (p === 'routes' && !!picked));
   if (bare(p)) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
@@ -259,10 +288,12 @@ function setSide(p) {
 
 function renderDns() {
   const G = [['system', '本機設定'], ['tw', '台灣解析器'], ['global', '國際解析器'], ['auth', '根與頂級網域']];
-  $('#dnslist').innerHTML = `<table><thead><tr><th>伺服器</th><th>狀態</th><th class="num">回應</th><th class="num" title="查詢不存在快取中的隨機網域，反映解析器往外查詢的時間">未快取查詢</th></tr></thead>${G.map(([g, label]) => {
+  const focus = document.activeElement?.dataset?.dnsgo, can = new Set((state.dnsPaths ?? []).filter(d => d.at).map(d => d.id));
+  $('#dnslist').innerHTML = `<p class="note">點選名稱可在地球上查看路徑與節點。</p><table><thead><tr><th>伺服器</th><th>狀態</th><th class="num">回應</th><th class="num" title="查詢不存在快取中的隨機網域，反映解析器往外查詢的時間">未快取查詢</th></tr></thead>${G.map(([g, label]) => {
     const rows = state.dns.filter(d => d.group === g);
-    return rows.length ? `<tbody><tr class="g"><th colspan="4">${label}</th></tr>${rows.map(d => `<tr><td><div class="wl">${logo(d)}<span>${esc(d.name)}${d.system && g !== 'system' ? '（本機使用中）' : ''}<br><code>${esc(d.ip ?? '無法解析')}</code></span></div></td><td>${badge(d.state)}${d.reason ? `<br><span class="muted">${esc(d.reason)}</span>` : ''}</td><td class="num">${d.state === 'learning' ? '' : ms(d.ms)}</td><td class="num">${g === 'auth' || d.state === 'learning' ? '' : ms(d.freshMs)}</td></tr>`).join('')}</tbody>` : '';
+    return rows.length ? `<tbody><tr class="g"><th colspan="4">${label}</th></tr>${rows.map(d => `<tr><td><div class="wl">${logo(d)}<span>${can.has(d.id) ? `<button class="lnk" data-dnsgo="${esc(d.id)}">${esc(d.name)}</button>` : esc(d.name)}${d.system && g !== 'system' ? '（本機使用中）' : ''}<br><code>${esc(d.ip ?? '無法解析')}</code></span></div></td><td>${badge(d.state)}${d.reason ? `<br><span class="muted">${esc(d.reason)}</span>` : ''}</td><td class="num">${d.state === 'learning' ? '' : ms(d.ms)}</td><td class="num">${g === 'auth' || d.state === 'learning' ? '' : ms(d.freshMs)}</td></tr>`).join('')}</tbody>` : '';
   }).join('')}</table>`;
+  if (focus) $(`[data-dnsgo="${focus}"]`)?.focus({ preventScroll: true });
 }
 
 function renderBlocking() {

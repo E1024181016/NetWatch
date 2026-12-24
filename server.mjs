@@ -140,7 +140,9 @@ async function tracePath(ip, max, owner, passes) {
   return pub.length ? { ip, reached: r.reached, max: Math.min(30, hops.at(-1).ttl + 4), hops, ...R.summarize(pub) } : null;
 }
 // ---------- 對外 DNS 的機房與路徑 ----------
-const extDns = resolvers.filter(r => ['global', 'auth'].includes(r.group));
+const extDns = resolvers.filter(r => r.group !== 'system' || (!r.ip.includes(':') && R.isPublic(r.ip)));
+// 業者沒有自報機房時，採用設定檔註明的所在國家
+const dnsSite = async r => { const s = await N.findSite(r); return s?.cc || !r.site ? s : { code: null, city: null, cc: r.site, at: null }; };
 let dnsPaths = db.get('dnsPaths')?.value ?? {}, dnsRouting = false;
 async function dnsPathRound() {
   if (dnsRouting || process.platform !== 'win32' || ROUTE_MS <= 0) return;
@@ -149,7 +151,7 @@ async function dnsPathRound() {
     for (const r of extDns) {
       const old = dnsPaths[r.id];
       if (!r.ip || r.ip.includes(':') || (old && !old.site.pending && Date.now() - old.at < ROUTE_MS)) continue;
-      const [site, p] = await Promise.all([N.findSite(r), tracePath(r.ip, old?.max ?? 30, r.org)]);
+      const [site, p] = await Promise.all([dnsSite(r), tracePath(r.ip, old?.max ?? 30, r.org)]);
       if (!p) continue;
       const { state, change } = N.updateSite(old?.site, site, Date.now());
       dnsPaths[r.id] = { at: Date.now(), max: p.max, reached: p.reached, segments: p.segments, site: state };
@@ -214,23 +216,23 @@ async function officialRound() { official = await gate.heavy(() => V.fetchOffici
 // ---------- 到服務的路徑 ----------
 const svcPaths = new Map(), svcBusy = new Map();
 let svcQueue = Promise.resolve(), svcWant = null;
-/** 一次只追蹤一個，結果保留 5 分鐘；連續點選時只追蹤最後一個，排隊中的略過 */
+/** DNS 與服務共用；代號加上 dns: 避免同名。一次只追蹤一個，結果保留 5 分鐘；連續點選時只追蹤最後一個，排隊中的略過 */
 function servicePath(s, fresh) {
   const old = svcPaths.get(s.id);
   svcWant = s.id;
   if (svcBusy.has(s.id)) return svcBusy.get(s.id);
   if (old && !fresh && Date.now() - old.at < 300e3) return Promise.resolve(old);
-  const run = svcQueue.then(() => svcWant === s.id ? tracePathTo(s).then(r => { svcPaths.set(s.id, r); return r; }) : { id: s.id, error: '已改為追蹤其他服務，請重新追蹤' }).finally(() => svcBusy.delete(s.id));
+  const run = svcQueue.then(() => svcWant === s.id ? tracePathTo(s).then(r => { svcPaths.set(s.id, r); return r; }) : { id: s.id, error: '已改為追蹤其他目的地，請重新追蹤' }).finally(() => svcBusy.delete(s.id));
   svcQueue = run.catch(() => {}); svcBusy.set(s.id, run); return run;
 }
 async function tracePathTo(s) {
-  const e = await E.reach(s.host, s.path);
+  const e = s.dns ? { ip: s.ip } : await E.reach(s.host, s.path);
   if (!e.ip) return { id: s.id, at: Date.now(), host: s.host, error: '查不到位址，可能是 DNS 或本機網路有問題' };
   if (e.blocked) return { id: s.id, at: Date.now(), host: s.host, error: '網域遭 DNS 封鎖，沒有連到真正的服務' };
-  const [p, own] = await Promise.all([tracePath(e.ip, 30, null, 4), hopInfo(e.ip)]);
+  const [p, own, dnsAt] = await Promise.all([tracePath(e.ip, 30, s.org, 4), hopInfo(e.ip), s.dns && dnsSite(s)]);
   if (!p) return { id: s.id, at: Date.now(), host: s.host, error: '沒有任何節點回應，請確認網路連線' };
   const rtt = await Promise.all(p.hops.map(h => R.pingMs(h.ip)));
-  const name = x => x?.cc ? x.city ?? R.COUNTRY[x.cc] ?? x.cc.toUpperCase() : null, site = E.edgeSite(e.headers ?? {}, own.host) ?? (own.cc ? own : null);
+  const name = x => x?.cc ? x.city ?? R.COUNTRY[x.cc] ?? x.cc.toUpperCase() : null, site = s.dns ? (dnsAt?.cc ? dnsAt : null) : E.edgeSite(e.headers ?? {}, own.host) ?? (own.cc ? own : null);
   const place = site && { name: name(site) ?? site.code, cc: site.cc, at: site.at };
   return { id: s.id, at: Date.now(), host: s.host, ip: e.ip, connected: !!e.headers, ...pathView({ ...p, at: Date.now() }), place, org: own.org ?? null, icon: logo(R.ORG_ICON[own.org]),
     hops: p.hops.map((h, i) => ({ ttl: h.ttl, ip: h.ip, host: h.host, org: h.org, icon: logo(R.ORG_ICON[h.org]), place: name(h), cc: h.cc, at: h.at, ms: rtt[i], local: !R.isPublic(h.ip), end: h.ip === e.ip })) };
@@ -339,8 +341,8 @@ const server = http.createServer(async (req, res) => {
       try { return json(200, { ...await B.checkDomain(d, checkers), listed: db.findBlock(B.parents(d)) }); } finally { checking--; }
     }
     if (url.pathname === '/api/svcpath' && req.method === 'POST') {
-      const s = services.find(x => x.id === url.searchParams.get('id'));
-      if (!s) return json(404, { error: '找不到服務' });
+      const id = url.searchParams.get('id') ?? '', d = id.startsWith('dns:') && extDns.find(x => x.id === id.slice(4)), s = d ? { ...d, id, dns: true } : services.find(x => x.id === id);
+      if (!s) return json(404, { error: '找不到目的地' });
       if (process.platform !== 'win32') return json(501, { error: '路由追蹤目前只支援 Windows' });
       const r = await servicePath(s, url.searchParams.has('fresh'));
       return json(200, r.error ? r : { ...r, cables: cablesFor(r) });
