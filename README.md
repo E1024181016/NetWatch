@@ -2,7 +2,7 @@
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：1.2.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：1.2.1，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
 - 從原始碼安裝：先安裝 Node.js 24 以上與 .NET 8 SDK，再執行 `desktop\build.bat` 產生 `NetWatch.exe`
 - 桌面應用：雙擊 `NetWatch.exe`。需要 .NET 8 桌面執行階段與 Microsoft Edge；若有 `runtime\node.exe` 會優先使用，否則使用系統安裝的 Node.js

@@ -8,6 +8,7 @@ import * as A from './lib/analyze.mjs';
 import * as S from './lib/sources.mjs';
 import * as R from './lib/routes.mjs';
 import * as V from './lib/services.mjs';
+import { createGate, steady } from './lib/gate.mjs';
 import * as B from './lib/blocking.mjs';
 
 const ROOT = import.meta.dirname;
@@ -65,12 +66,12 @@ async function probeRound() {
 }
 
 async function dnsRound() {
-  const t0 = Date.now();
-  const rows = await Promise.all(resolvers.map(async r => {
+  let t0;
+  const rows = await steady(() => { t0 = Date.now(); return Promise.all(resolvers.map(async r => {
     if (r.group !== 'auth') return [r, await P.probeResolver(r.ip, cfg.dns.domains)];
     r.ip ??= await P.resolveHost(r.host);
     return [r, r.ip ? await P.probeAuthoritative(r.ip, r.zone) : { ok: 0, total: 1, ms: null, freshMs: null, hijack: false, failed: [r.zone], bogus: [] }];
-  }));
+  })); }, { onRetry: lag => log(`DNS 量測期間程式卡頓 ${Math.round(lag)} ms，重新量測`) });
   if (Date.now() - t0 > 60e3) return;
   for (const [r, x] of rows) db.addDns(t0, r.id, x);
   evaluate();
@@ -147,6 +148,7 @@ async function routeRound() {
 
 // ---------- 常用服務 ----------
 const services = cfg.services ?? [], svcSec = cfg.serviceIntervalSec ?? 60;
+const gate = createGate();
 let official = db.get('official')?.value ?? {}, svcAlerts = db.get('svcAlerts')?.value ?? {}, svcView = [];
 function viewServices(alert) {
   const now = Date.now(), since = now - svcSec * 12e3;
@@ -163,12 +165,12 @@ function viewServices(alert) {
 async function serviceRound() {
   const t0 = Date.now(), rows = [];
   // 分批進行，避免同時建立大量連線而干擾延遲量測
-  for (let i = 0; i < services.length; i += 7) rows.push(...await Promise.all(services.slice(i, i + 7).map(async s => [s, await V.probeService(s.host, s.path)])));
+  for (let i = 0; i < services.length; i += 7) rows.push(...await gate.heavy(() => Promise.all(services.slice(i, i + 7).map(async s => [s, await V.probeService(s.host, s.path)]))));
   if (Date.now() - t0 > 90e3) return;
   for (const [s, r] of rows) db.addSvc(t0, s.id, r);
   viewServices(true);
 }
-async function officialRound() { official = await V.fetchOfficial(services); db.set('official', official); viewServices(false); }
+async function officialRound() { official = await gate.heavy(() => V.fetchOfficial(services)); db.set('official', official); viewServices(false); }
 
 // ---------- DNS 封鎖 ----------
 const platforms = cfg.blocking?.platforms ?? [], checkers = [...cfg.dns.resolvers, ...(cfg.blocking?.extraResolvers ?? [])];
@@ -283,21 +285,22 @@ baselines();
 evaluate();
 setInterval(baselines, 120e3);
 setInterval(() => db.prune(cfg.retentionDays), 6 * 3600e3);
-repeat(probeRound, cfg.probeIntervalSec);
-repeat(dnsRound, cfg.dnsIntervalSec);
-if (services.length) { viewServices(false); repeat(serviceRound, svcSec); repeat(officialRound, 300); }
+repeat(gate.light(probeRound), cfg.probeIntervalSec);
+repeat(gate.light(dnsRound), cfg.dnsIntervalSec);
+// 首次使用 TLS 的初始化會占住主執行緒，因此等第一輪量測做完才開始
+const later = fn => setTimeout(fn, 4000);
+if (services.length) { viewServices(false); later(() => { repeat(serviceRound, svcSec); repeat(officialRound, 300); }); }
 if (platforms.length) repeat(blockRound, cfg.blocking.intervalSec ?? 180);
 // 清單約 12 MB，每天只抓一次；失敗時每小時重試
 setTimeout(() => repeat(async () => { const s = mem.sources.blocklist; if (!s?.data || Date.now() - s.ts > 864e5) await refreshList(); }, 3600), 15e3);
 setTimeout(() => repeat(routeRound, 180), 8000); // 等端點位址解析完成
-repeat(() => refresh('ioda', S.fetchIoda), 600);
-repeat(() => refresh('maintenance', S.fetchMaintenance), 1800);
+later(() => { repeat(() => refresh('ioda', S.fetchIoda), 600); repeat(() => refresh('maintenance', S.fetchMaintenance), 1800); });
 // 障礙定位需要海纜路線，因此先取得地圖
-(async () => {
+later(async () => {
   if (!mem.sources.cables?.data || Date.now() - mem.sources.cables.ts > 7 * 864e5) await refresh('cables', S.fetchCables);
   repeat(refreshFaults, 1800);
   setInterval(() => refresh('cables', S.fetchCables), 7 * 864e5);
-})();
+});
 const stop = () => { db.close(); process.exit(0); };
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, stop);
 if (process.env.NETWATCH_PARENT) process.stdin.on('end', stop).on('error', stop).resume(); // 桌面應用結束時一併結束
