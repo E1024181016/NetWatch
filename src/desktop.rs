@@ -3,12 +3,18 @@ use crate::db::Db;
 use crate::engine::{Engine, Note};
 use crate::{http, log, App};
 use std::ptr::{null, null_mut};
+use std::path::Path;
 use std::sync::OnceLock;
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::IconExtWindows;
 use tao::window::{Icon, Theme, Window, WindowBuilder};
+use windows::core::{HSTRING, PCWSTR};
+use windows::Data::Xml::Dom::XmlDocument;
+use windows::Foundation::TypedEventHandler;
+use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -36,9 +42,33 @@ pub fn first_instance() -> bool {
     }
 }
 
+// ---------- 通知 ----------
+const APP_ID: &str = "NetWatch.App";
+/// 通知要顯示名稱與圖示，必須先在目前使用者的登錄檔登記
+fn register_toast(data: &Path) -> Result<(), String> {
+    let icon = data.join("notify.png");
+    std::fs::write(&icon, include_bytes!("../desktop/netwatch.png")).map_err(|e| e.to_string())?;
+    let key = wide(&format!("Software\\Classes\\AppUserModelId\\{APP_ID}"));
+    for (k, v) in [("DisplayName", "NetWatch".to_string()), ("IconUri", icon.to_string_lossy().into_owned())] {
+        let v = wide(&v);
+        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(wide(k).as_ptr()), REG_SZ.0, Some(v.as_ptr() as _), (v.len() * 2) as u32) }.ok().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+fn escape(s: &str) -> String { s.chars().filter(|c| !c.is_control()).map(|c| match c { '&' => "&amp;".into(), '<' => "&lt;".into(), '>' => "&gt;".into(), '"' => "&quot;".into(), c => c.to_string() }).collect() }
+/// 不經過工作列，因此替換過工作列的電腦也能顯示
+fn toast(title: &str, text: &str) -> windows::core::Result<ToastNotification> {
+    let x = XmlDocument::new()?;
+    x.LoadXml(&HSTRING::from(format!("<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>", escape(title), escape(text))))?;
+    let t = ToastNotification::CreateToastNotification(&x)?;
+    t.Activated(&TypedEventHandler::new(|_, _| { send(Ev::Show); Ok(()) }))?;
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.Show(&t)?;
+    Ok(t)
+}
+
 // ---------- 系統匣 ----------
 const WM_TRAY: u32 = WM_APP + 1;
-struct Tray { hwnd: HWND, icon: HICON, level: String, title: String }
+struct Tray { hwnd: HWND, icon: HICON, level: String, title: String, toasts: bool, shown: Option<ToastNotification> }
 unsafe extern "system" fn tray_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     static TASKBAR: OnceLock<u32> = OnceLock::new();
     unsafe {
@@ -99,7 +129,8 @@ fn put(dst: &mut [u16], s: &str) {
     dst[n] = 0;
 }
 impl Tray {
-    fn new() -> Tray {
+    fn new(data: &Path) -> Tray {
+        let toasts = register_toast(data).map_err(|e| log!("無法登記通知，改用傳統通知：{e}")).is_ok();
         unsafe {
             let (class, inst) = (wide("NetWatchTray"), GetModuleHandleW(null()));
             let mut wc: WNDCLASSW = std::mem::zeroed();
@@ -107,7 +138,7 @@ impl Tray {
             (wc.hInstance, wc.lpszClassName) = (inst, class.as_ptr());
             RegisterClassW(&wc);
             let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), inst, null());
-            let t = Tray { hwnd, icon: level_icon("learning"), level: "learning".into(), title: "啟動中".into() };
+            let t = Tray { hwnd, icon: level_icon("learning"), level: "learning".into(), title: "啟動中".into(), toasts, shown: None };
             t.add();
             t
         }
@@ -126,7 +157,11 @@ impl Tray {
         *crate::util::lock(&TITLE) = self.title.clone();
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data(NIF_ICON | NIF_TIP)); if !old.is_null() { DestroyIcon(old); } }
     }
-    fn balloon(&self, title: &str, text: &str, level: &str) {
+    fn notify(&mut self, title: &str, text: &str, level: &str) {
+        if self.toasts {
+            // 保留物件，點選通知時才收得到
+            match toast(title, text) { Ok(t) => { self.shown = Some(t); return; } Err(e) => log!("通知無法送出，改用傳統通知：{e}") }
+        }
         let mut d = self.data(NIF_INFO);
         put(&mut d.szInfoTitle, title);
         put(&mut d.szInfo, if text.is_empty() { " " } else { text }); // 內容為空時 Windows 不顯示
@@ -170,7 +205,7 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
     log!("NetWatch v{} 執行中：{url}", env!("CARGO_PKG_VERSION"));
     if let Some(h) = SHOW.get().copied() { std::thread::spawn(move || loop { if unsafe { WaitForSingleObject(h as _, INFINITE) } != 0 { return; } send(Ev::Show); }); }
 
-    let mut tray = Some(Tray::new());
+    let mut tray = Some(Tray::new(&app.home.join("data")));
     let mut ctx = WebContext::new(Some(app.home.join("data").join("webview")));
     let mut view: Option<View> = None;
     el.run(move |ev, t, cf| {
@@ -187,11 +222,11 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
                 if let Some(v) = view.take() { remember(&engine, &v.win); }
                 if engine.db.get::<bool>("toldBackground").is_none() {
                     engine.db.set("toldBackground", &true);
-                    if let Some(t) = &tray { t.balloon("NetWatch 仍在背景監測", "點系統匣圖示可再次開啟；要完全停止請按右鍵選「結束監測」。", "good"); }
+                    if let Some(t) = &mut tray { t.notify("NetWatch 仍在背景監測", "點系統匣圖示可再次開啟；要完全停止請按右鍵選「結束監測」。", "good"); }
                 }
             }
             Event::UserEvent(Ev::Note(Note::Status { level, title })) => if let Some(t) = &mut tray { t.status(level, title); },
-            Event::UserEvent(Ev::Note(Note::Event { level, title, detail })) => if let Some(t) = &tray { t.balloon(&title, &detail, &level); },
+            Event::UserEvent(Ev::Note(Note::Event { level, title, detail })) => if let Some(t) = &mut tray { t.notify(&title, &detail, &level); },
             Event::UserEvent(Ev::TaskbarCreated) => if let Some(t) = &tray { t.add(); },
             Event::UserEvent(Ev::Folder) => open(&app.home.to_string_lossy()),
             Event::UserEvent(Ev::Quit) => {
