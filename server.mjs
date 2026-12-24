@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { openDb } from './lib/db.mjs';
@@ -16,6 +16,10 @@ const cfg = JSON.parse(readFileSync(process.env.NETWATCH_CONFIG ?? join(ROOT, 'c
 // 私人設定（例如 webhookUrl）放在不進版本庫的 config.local.json，會覆蓋同名項目
 if (!process.env.NETWATCH_CONFIG && existsSync(join(HOME, 'config.local.json'))) Object.assign(cfg, JSON.parse(readFileSync(join(HOME, 'config.local.json'), 'utf8')));
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+// 官方圖示：檔名即代號，沒有檔案時畫面改用文字標示
+const ICON_DIR = join(ROOT, 'public', 'icons');
+const ICONS = new Set(existsSync(ICON_DIR) ? readdirSync(ICON_DIR).filter(f => f.endsWith('.png')).map(f => f.slice(0, -4)) : []);
+const logo = id => ICONS.has(id) ? id : null;
 const db = openDb(process.env.NETWATCH_DB ?? join(HOME, 'data', 'netwatch.db'));
 const targets = cfg.regions.flatMap(r => r.targets.map(t => ({ ...t, region: r.id })));
 const log = (...a) => console.log(new Date().toLocaleString('zh-TW', { hour12: false }), ...a);
@@ -93,7 +97,7 @@ function evaluate() {
     const ts = r.targets.map(t => ({ id: t.id, name: t.name, host: t.host, ip: mem.ips[t.id], ...A.evaluateTarget(db.recentProbes(t.id, since), mem.base.get(t.id)) }));
     return { id: r.id, name: r.name, domestic: !!r.domestic, state: A.evaluateRegion(ts.map(t => t.state)), targets: ts };
   });
-  const dns = resolvers.map(r => ({ id: r.id, name: r.name, ip: r.ip, group: r.group, system: !!r.system, ...A.evaluateDns(db.recentDns(r.id, dSince), mem.dnsBase.get(r.id)) }));
+  const dns = resolvers.map(r => ({ id: r.id, name: r.name, ip: r.ip, group: r.group, icon: logo(r.icon), system: !!r.system, ...A.evaluateDns(db.recentDns(r.id, dSince), mem.dnsBase.get(r.id)) }));
   const faults = faultList().filter(f => !f.domestic);
   const verdict = A.diagnose({ regions, dns, gateway: mem.gateway.ok, faults });
   mem.state = { at: Date.now(), verdict, regions, dns, gateway: mem.gateway };
@@ -154,7 +158,7 @@ function viewServices(alert) {
   const now = Date.now(), since = now - svcSec * 12e3;
   svcView = services.map(s => {
     const rows = db.recentSvc(s.id, since), probe = V.evaluateService(rows, db.svcBaseline(s.id)), o = s.official && official[s.id] && now - official[s.id].at < 30 * 60e3 ? official[s.id] : null, r = rows[0];
-    return { id: s.id, name: s.name, group: s.group, host: s.host, probe, official: o, officialUrl: s.official?.url ?? null, scope: s.official?.scope ?? null, ...V.combine(probe, o),
+    return { id: s.id, name: s.name, icon: logo(s.icon ?? s.id), group: s.group, host: s.host, probe, official: o, officialUrl: s.official?.url ?? null, scope: s.official?.scope ?? null, ...V.combine(probe, o),
       last: r ? { at: r.ts, status: r.status, err: r.err, dns: r.dns, tcp: r.tcp, tls: r.tls, ttfb: r.ttfb, total: r.total } : null, bins: db.svcBins(s.id, now - 864e5, 18e5, 48) };
   });
   if (!alert) return;
@@ -179,7 +183,7 @@ async function blockRound() {
   const round = await B.checkPlatforms(platforms, checkers.filter(r => r.group === 'tw')), now = Date.now();
   const { next, alerts } = B.updateBlocks(blocks, round, now);
   if (JSON.stringify(next) !== JSON.stringify(blocks)) db.set('blocks', blocks = next);
-  blockView = { at: now, platforms: round.map(p => ({ ...p, since: blocks[p.domain]?.since ?? null, state: blocks[p.domain] ? 'down' : p.answered ? 'ok' : 'learning' })) };
+  blockView = { at: now, platforms: round.map(p => ({ ...p, icon: logo(p.icon), since: blocks[p.domain]?.since ?? null, state: blocks[p.domain] ? 'down' : p.answered ? 'ok' : 'learning' })) };
   for (const a of alerts) emit(a.level, a.title, a.detail);
 }
 const refreshList = () => refresh('blocklist', async () => { const rows = await B.fetchList(); db.setBlocklist(rows); return B.listStats(rows, platforms); });
@@ -223,8 +227,8 @@ function repeat(fn, sec) {
 }
 
 // ---------- HTTP ----------
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
-const FILES = new Set(['index.html', 'app.js', 'globe.js', 'style.css', 'land.json', 'icon.svg']);
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const FILES = new Set(['index.html', 'app.js', 'globe.js', 'style.css', 'land.json', 'icon.svg', ...[...ICONS].map(i => `icons/${i}.png`)]);
 let tracing = false;
 const loopback = ['127.0.0.1', 'localhost', '::1'].includes(cfg.host);
 
@@ -273,7 +277,7 @@ const server = http.createServer(async (req, res) => {
     const f = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (!FILES.has(f)) return json(404, { error: 'not found' });
     const body = await readFile(join(ROOT, 'public', f));
-    res.writeHead(200, { 'content-type': `${MIME[extname(f)]}; charset=utf-8`, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'" });
+    res.writeHead(200, { 'content-type': `${MIME[extname(f)]}; charset=utf-8`, 'cache-control': f.startsWith('icons/') ? 'max-age=86400' : 'no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'" });
     res.end(body);
   } catch (e) { log('HTTP 錯誤', e); if (!res.headersSent) json(500, { error: 'internal' }); else res.end(); }
 });

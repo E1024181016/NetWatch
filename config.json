@@ -39,42 +39,42 @@
   "dns": {
     "domains": ["www.google.com", "www.youtube.com", "github.com", "www.cloudflare.com", "www.gov.tw"],
     "resolvers": [
-      { "id": "hinet1", "name": "中華電信 HiNet", "ip": "168.95.1.1", "group": "tw" },
-      { "id": "hinet2", "name": "中華電信 HiNet 2", "ip": "168.95.192.1", "group": "tw" },
-      { "id": "quad101", "name": "TWNIC Quad101", "ip": "101.101.101.101", "group": "tw" },
-      { "id": "cloudflare", "name": "Cloudflare", "ip": "1.1.1.1", "group": "global" },
-      { "id": "google", "name": "Google", "ip": "8.8.8.8", "group": "global" },
-      { "id": "quad9", "name": "Quad9", "ip": "9.9.9.9", "group": "global" },
-      { "id": "opendns", "name": "OpenDNS", "ip": "208.67.222.222", "group": "global" }
+      { "id": "hinet1", "icon": "hinet", "name": "中華電信 HiNet", "ip": "168.95.1.1", "group": "tw" },
+      { "id": "hinet2", "icon": "hinet", "name": "中華電信 HiNet 2", "ip": "168.95.192.1", "group": "tw" },
+      { "id": "quad101", "icon": "twnic", "name": "TWNIC Quad101", "ip": "101.101.101.101", "group": "tw" },
+      { "id": "cloudflare", "icon": "cloudflare", "name": "Cloudflare", "ip": "1.1.1.1", "group": "global" },
+      { "id": "google", "icon": "google", "name": "Google", "ip": "8.8.8.8", "group": "global" },
+      { "id": "quad9", "icon": "quad9", "name": "Quad9", "ip": "9.9.9.9", "group": "global" },
+      { "id": "opendns", "icon": "opendns", "name": "OpenDNS", "ip": "208.67.222.222", "group": "global" }
     ],
     "authoritative": [
-      { "id": "root-a", "name": "根伺服器 A（Verisign）", "ip": "198.41.0.4", "zone": "com" },
-      { "id": "root-k", "name": "根伺服器 K（RIPE）", "ip": "193.0.14.129", "zone": "com" },
-      { "id": "root-m", "name": "根伺服器 M（WIDE）", "ip": "202.12.27.33", "zone": "com" },
-      { "id": "gtld-a", "name": ".com 頂級網域", "ip": "192.5.6.30", "zone": "google.com" },
-      { "id": "tw-tld", "name": ".tw 頂級網域", "host": "a.dns.tw", "zone": "gov.tw" }
+      { "id": "root-a", "icon": "verisign", "name": "根伺服器 A（Verisign）", "ip": "198.41.0.4", "zone": "com" },
+      { "id": "root-k", "icon": "ripe", "name": "根伺服器 K（RIPE）", "ip": "193.0.14.129", "zone": "com" },
+      { "id": "root-m", "icon": "wide", "name": "根伺服器 M（WIDE）", "ip": "202.12.27.33", "zone": "com" },
+      { "id": "gtld-a", "icon": "verisign", "name": ".com 頂級網域", "ip": "192.5.6.30", "zone": "google.com" },
+      { "id": "tw-tld", "icon": "twnic", "name": ".tw 頂級網域", "host": "a.dns.tw", "zone": "gov.tw" }
     ]
   },
   "blocking": {
     "intervalSec": 180,
-    "extraResolvers": [{ "name": "台灣大哥大", "ip": "61.31.1.1", "group": "tw" }],
+    "extraResolvers": [{ "name": "台灣大哥大", "icon": "taiwanmobile", "ip": "61.31.1.1", "group": "tw" }],
     "platforms": [
-      {"name":"AWS CloudFront","domain":"cloudfront.net"},
-      {"name":"AWS S3","domain":"s3.amazonaws.com"},
-      {"name":"Azure App Service","domain":"azurewebsites.net"},
-      {"name":"Azure Front Door","domain":"azurefd.net"},
-      {"name":"Azure CDN","domain":"azureedge.net"},
-      {"name":"Cloudflare Pages","domain":"pages.dev"},
-      {"name":"Cloudflare Workers","domain":"workers.dev"},
-      {"name":"Google Firebase","domain":"web.app"},
-      {"name":"Google 靜態檔","domain":"gstatic.com"},
-      {"name":"Google Cloud Run","domain":"run.app"},
-      {"name":"Akamai","domain":"akamaized.net"},
-      {"name":"Fastly","domain":"fastly.net"},
-      {"name":"GitHub Pages","domain":"github.io"},
-      {"name":"Vercel","domain":"vercel.app"},
-      {"name":"Netlify","domain":"netlify.app"},
-      {"name":"Blogger","domain":"blogspot.com"}
+      {"name":"AWS CloudFront","domain":"cloudfront.net","icon":"aws"},
+      {"name":"AWS S3","domain":"s3.amazonaws.com","icon":"aws"},
+      {"name":"Azure App Service","domain":"azurewebsites.net","icon":"azure"},
+      {"name":"Azure Front Door","domain":"azurefd.net","icon":"azure"},
+      {"name":"Azure CDN","domain":"azureedge.net","icon":"azure"},
+      {"name":"Cloudflare Pages","domain":"pages.dev","icon":"cloudflare"},
+      {"name":"Cloudflare Workers","domain":"workers.dev","icon":"cloudflare"},
+      {"name":"Google Firebase","domain":"web.app","icon":"firebase"},
+      {"name":"Google 靜態檔","domain":"gstatic.com","icon":"google"},
+      {"name":"Google Cloud Run","domain":"run.app","icon":"gcloud"},
+      {"name":"Akamai","domain":"akamaized.net","icon":"akamai"},
+      {"name":"Fastly","domain":"fastly.net","icon":"fastly"},
+      {"name":"GitHub Pages","domain":"github.io","icon":"github"},
+      {"name":"Vercel","domain":"vercel.app","icon":"vercel"},
+      {"name":"Netlify","domain":"netlify.app","icon":"netlify"},
+      {"name":"Blogger","domain":"blogspot.com","icon":"blogger"}
     ]
   },
   "serviceIntervalSec": 60,

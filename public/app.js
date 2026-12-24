@@ -79,21 +79,24 @@ function renderNav() {
     + `<a href="#events">${icon(e?.level ?? 'good')}<strong>最近事件</strong><span title="${esc(e?.title)}">${e ? `${when(e.ts)} ${esc(e.title)}` : '尚無事件'}</span></a>`;
 }
 
+// 名稱就在旁邊，圖示對螢幕閱讀器沒有額外資訊，因此 alt 留空
+const logo = x => x.icon ? `<img class="lg" src="icons/${esc(x.icon)}.png" alt="" width="22" height="22" decoding="sync">` : `<i class="lg" aria-hidden="true">${esc([...x.name][0])}</i>`;
+
 // ---------- 常用服務 ----------
 const strip = bins => `<svg viewBox="0 0 ${bins.length * 5} 7" preserveAspectRatio="none" aria-hidden="true">${bins.map((b, i) => `<rect class="${b == null ? 'bn' : b >= .5 ? 'b2' : b >= .1 ? 'b1' : 'b0'}" x="${i * 5}" width="4" height="7"/>`).join('')}</svg>`;
 function renderServices() {
-  const list = state.services ?? []; if (!list.length) { $('#services').innerHTML = '<p class="note">設定檔中沒有服務。</p>'; return; }
+  const list = state.services ?? []; if (!list.length) { $('#svclist').innerHTML = '<p class="note">設定檔中沒有服務。</p>'; return; }
   const bad = list.filter(s => ['down', 'degraded'].includes(s.state)), wait = list.every(s => s.state === 'learning'), focus = document.activeElement?.dataset?.svc;
   $('#svchead').textContent = wait ? '服務障礙：首次量測中' : state.localFault ? '過半服務連不上，應是自己的網路問題' : bad.length ? `服務障礙：${bad.map(s => s.name).join('、')}` : `服務障礙：${list.length} 個常用服務都沒有異常`;
-  $('#services').innerHTML = [...new Set(list.map(s => s.group))].map(g => `<div class="panel sg"><h3>${esc(g)}</h3>${list.filter(s => s.group === g).map(s =>
-    `<button class="sv" data-svc="${s.id}">${icon(ST[s.state][0])}<span>${esc(s.name)}</span><span class="t">${s.state === 'ok' ? ms(s.probe.ms) : esc(s.label)}</span>${s.probe.reason ? `<span class="why">${esc(s.probe.reason)}</span>` : ''}${s.official?.items?.length ? `<span class="why">${esc(s.official.items[0])}</span>` : ''}${strip(s.bins)}</button>`).join('')}</div>`).join('');
+  $('#svclist').innerHTML = [...new Set(list.map(s => s.group))].map(g => `<div class="panel sg"><h3>${esc(g)}</h3>${list.filter(s => s.group === g).map(s =>
+    `<button class="sv" data-svc="${s.id}">${icon(ST[s.state][0])}${logo(s)}<span>${esc(s.name)}</span><span class="t">${s.state === 'ok' ? ms(s.probe.ms) : esc(s.label)}</span>${s.probe.reason ? `<span class="why">${esc(s.probe.reason)}</span>` : ''}${s.official?.items?.length ? `<span class="why">${esc(s.official.items[0])}</span>` : ''}${strip(s.bins)}</button>`).join('')}</div>`).join('');
   if (focus) $(`[data-svc="${focus}"]`)?.focus({ preventScroll: true });
 }
-$('#services').addEventListener('click', e => {
+$('#svclist').addEventListener('click', e => {
   const b = e.target.closest('[data-svc]'); if (!b) return;
   const s = state.services.find(x => x.id === b.dataset.svc), l = s.last, max = l ? Math.max(1, l.dns ?? 0, l.tcp ?? 0, l.tls ?? 0, l.ttfb ?? 0) : 1, o = s.official;
   const LV2 = { none: '沒有通報問題', minor: '局部問題', major: '重大障礙', unknown: '無法取得' };
-  $('#tracebody').innerHTML = `<h2>${esc(s.name)}</h2><p>${badge(s.state, esc(s.label))}</p><p class="sub">從這台電腦實測</p>${l ? `<p class="note">${esc(s.host)}，${when(l.at)}${l.status ? `，HTTP ${l.status}${l.status >= 400 && l.status < 500 ? '（拒絕自動程式，但伺服器有回應）' : ''}` : ''}</p>${l.err ? `<p class="err">${esc(l.err)}</p>` : ''}${[['DNS 解析', l.dns], ['建立連線', l.tcp], ['加密交握', l.tls], ['等待回應', l.ttfb]].map(([n, v]) => `<div class="stage"><span>${n}</span>${v == null ? '<span class="muted">未完成</span><span></span>' : `<i style="width:${v / max * 100}%"></i><span class="num">${ms(v)}</span>`}</div>`).join('')}` : '<p class="note">尚無資料。</p>'}
+  $('#tracebody').innerHTML = `<h2 class="wl">${logo(s)}${esc(s.name)}</h2><p>${badge(s.state, esc(s.label))}</p><p class="sub">從這台電腦實測</p>${l ? `<p class="note">${esc(s.host)}，${when(l.at)}${l.status ? `，HTTP ${l.status}${l.status >= 400 && l.status < 500 ? '（拒絕自動程式，但伺服器有回應）' : ''}` : ''}</p>${l.err ? `<p class="err">${esc(l.err)}</p>` : ''}${[['DNS 解析', l.dns], ['建立連線', l.tcp], ['加密交握', l.tls], ['等待回應', l.ttfb]].map(([n, v]) => `<div class="stage"><span>${n}</span>${v == null ? '<span class="muted">未完成</span><span></span>' : `<i style="width:${v / max * 100}%"></i><span class="num">${ms(v)}</span>`}</div>`).join('')}` : '<p class="note">尚無資料。</p>'}
     <p class="sub">官方公告</p>${s.officialUrl ? `<p>${o ? LV2[o.level] : '尚未取得'}${o?.error ? `（${esc(o.error)}）` : ''}${s.scope ? `<br><span class="muted">只涵蓋${esc(s.scope)}，不含一般使用者的 App</span>` : ''}</p>${o?.items?.length ? `<ul>${o.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}<p><a href="${esc(s.officialUrl)}" target="_blank" rel="noopener">開啟官方狀態頁</a></p>` : '<p class="note">這項服務沒有可自動讀取的官方狀態，只能靠實測判斷。</p>'}
     <p class="note">實測只看首頁有沒有回應。若這裡正常但 App 不能用，可能是登入或傳訊息等內部功能的問題。</p>`;
   $('#trace').showModal();
@@ -137,16 +140,16 @@ $('#tabs').addEventListener('click', e => { const p = e.target.dataset.p; if (!p
 
 function renderDns() {
   const G = [['system', '本機設定'], ['tw', '台灣解析器'], ['global', '國際解析器'], ['auth', '根與頂級網域']];
-  $('#dns').innerHTML = `<table><thead><tr><th>伺服器</th><th>狀態</th><th class="num">回應</th><th class="num" title="查詢不存在快取中的隨機網域，反映解析器往外查詢的時間">未快取查詢</th></tr></thead>${G.map(([g, label]) => {
+  $('#dnslist').innerHTML = `<table><thead><tr><th>伺服器</th><th>狀態</th><th class="num">回應</th><th class="num" title="查詢不存在快取中的隨機網域，反映解析器往外查詢的時間">未快取查詢</th></tr></thead>${G.map(([g, label]) => {
     const rows = state.dns.filter(d => d.group === g);
-    return rows.length ? `<tbody><tr class="g"><th colspan="4">${label}</th></tr>${rows.map(d => `<tr><td>${esc(d.name)}${d.system && g !== 'system' ? '（本機使用中）' : ''}<br><code>${esc(d.ip ?? '無法解析')}</code></td><td>${badge(d.state)}${d.reason ? `<br><span class="muted">${esc(d.reason)}</span>` : ''}</td><td class="num">${d.state === 'learning' ? '' : ms(d.ms)}</td><td class="num">${g === 'auth' || d.state === 'learning' ? '' : ms(d.freshMs)}</td></tr>`).join('')}</tbody>` : '';
+    return rows.length ? `<tbody><tr class="g"><th colspan="4">${label}</th></tr>${rows.map(d => `<tr><td><div class="wl">${logo(d)}<span>${esc(d.name)}${d.system && g !== 'system' ? '（本機使用中）' : ''}<br><code>${esc(d.ip ?? '無法解析')}</code></span></div></td><td>${badge(d.state)}${d.reason ? `<br><span class="muted">${esc(d.reason)}</span>` : ''}</td><td class="num">${d.state === 'learning' ? '' : ms(d.ms)}</td><td class="num">${g === 'auth' || d.state === 'learning' ? '' : ms(d.freshMs)}</td></tr>`).join('')}</tbody>` : '';
   }).join('')}</table>`;
 }
 
 function renderBlocking() {
   const b = state.blocking, bad = b.platforms.filter(p => p.state === 'down');
   $('#blkhead').textContent = !b.at ? 'DNS 封鎖：首次檢查中' : bad.length ? `遭 DNS 封鎖：${bad.map(p => p.name).join('、')}` : 'DNS 封鎖：共用平台都沒有被封鎖';
-  $('#platforms').innerHTML = b.platforms.map(p => `<div class="pf">${icon(ST[p.state][0])}<strong>${esc(p.name)}</strong><span>${esc(p.domain)}${p.state === 'down' ? `<br>${p.by.length ? `${esc(p.by.join('、'))}封鎖中` : '封鎖似乎已解除，確認中'}，${when(p.since)} 起` : p.state === 'learning' ? '<br>DNS 沒有回應' : ''}</span></div>`).join('');
+  $('#platforms').innerHTML = b.platforms.map(p => `<div class="pf">${icon(ST[p.state][0])}${logo(p)}<strong>${esc(p.name)}</strong><span>${esc(p.domain)}${p.state === 'down' ? `<br>${p.by.length ? `${esc(p.by.join('、'))}封鎖中` : '封鎖似乎已解除，確認中'}，${when(p.since)} 起` : p.state === 'learning' ? '<br>DNS 沒有回應' : ''}</span></div>`).join('');
   const l = b.list, ym = s => `${+s.slice(0, 3) + 1911} 年 ${+s.slice(3)} 月`;
   $('#blklist').innerHTML = (b.listSrc.error ? `<p class="err">無法更新：${esc(b.listSrc.error)}</p>` : '') + (l ? `<p>${ym(l.first)}到 ${ym(l.last)}共 <strong>${l.total.toLocaleString()}</strong> 筆，最近一個月 ${l.lastCount.toLocaleString()} 筆。</p>${l.shared.length ? `<p class="err">清單中包含整個共用平台：${esc(l.shared.join('、'))}</p>` : ''}<p class="note">只包含涉詐網站，其他法源的封鎖不在內。取得於 ${when(b.listSrc.ts)}，<a href="https://data.gov.tw/dataset/176455" target="_blank" rel="noopener">政府資料開放平臺</a>。</p>` : '<p class="note">尚未取得清單。</p>');
 }
@@ -158,13 +161,13 @@ $('#blkform').addEventListener('submit', async e => {
     const r = await fetch(`/api/dnscheck?domain=${encodeURIComponent(q)}`, { method: 'POST' }), d = await r.json();
     if (!r.ok) throw new Error(d.error);
     const lv = { blocked: 'critical', ok: 'good', differs: 'warning' }[d.state] ?? 'learning';
-    out.innerHTML = `<div class="pf" style="border:0">${icon(lv)}<strong>${esc(d.domain)}</strong><span>${esc(d.text)}</span></div>${d.listed ? `<p>警政署清單列有 ${esc(d.listed.domain)}（民國 ${+d.listed.ym.slice(0, 3)} 年 ${+d.listed.ym.slice(3)} 月，${esc(d.listed.kind)}）。${d.state === 'blocked' ? '' : '目前沒有偵測到封鎖，可能已經解除。'}</p>` : d.state === 'blocked' ? '<p class="note">不在警政署的涉詐清單中，可能是依其他法源封鎖，或清單尚未更新。</p>' : ''}<table><tbody>${d.rows.map(x => `<tr><td>${esc(x.name)}</td><td>${icon(RES[x.result][0])} ${RES[x.result][1]}</td><td><code>${esc(x.a.join(' '))}</code></td></tr>`).join('')}</tbody></table>`;
+    out.innerHTML = `<div class="pf nolg" style="border:0">${icon(lv)}<strong>${esc(d.domain)}</strong><span>${esc(d.text)}</span></div>${d.listed ? `<p>警政署清單列有 ${esc(d.listed.domain)}（民國 ${+d.listed.ym.slice(0, 3)} 年 ${+d.listed.ym.slice(3)} 月，${esc(d.listed.kind)}）。${d.state === 'blocked' ? '' : '目前沒有偵測到封鎖，可能已經解除。'}</p>` : d.state === 'blocked' ? '<p class="note">不在警政署的涉詐清單中，可能是依其他法源封鎖，或清單尚未更新。</p>' : ''}<table><tbody>${d.rows.map(x => `<tr><td><div class="wl">${logo(x)}${esc(x.name)}</div></td><td>${icon(RES[x.result][0])} ${RES[x.result][1]}</td><td><code>${esc(x.a.join(' '))}</code></td></tr>`).join('')}</tbody></table>`;
   } catch (x) { out.innerHTML = `<p class="err">${esc(x.message)}</p>`; } finally { btn.disabled = false; }
 });
 
 function renderSide() {
   $('#ioda').innerHTML = srcErr('ioda') + (state.ioda?.map(s => `<div class="sig"><span>${esc(s.name)}</span>${badge(s.state, s.state === 'ok' ? '正常' : s.state === 'learning' ? '無資料' : '低於平時')}<strong>${s.value?.toLocaleString() ?? '無'}</strong><span class="muted">${s.ratio ? `24 小時中位數的 ${(s.ratio * 100).toFixed(1)}%` : ''}</span><span class="note" style="margin:0">量測於 ${when(s.at)}</span></div>`).join('') ?? '<p class="note">尚未取得資料。</p>');
-  $('#events').innerHTML = state.events.map(e => `<div class="ev">${icon(e.level)}<div><time>${when(e.ts)}</time><br><strong>${esc(e.title)}</strong><br>${esc(e.detail)}</div></div>`).join('') || '<p class="note">尚無事件。狀態改變、海纜新增障礙或修復日期變更時會記錄在這裡。</p>';
+  $('#evlist').innerHTML = state.events.map(e => `<div class="ev">${icon(e.level)}<div><time>${when(e.ts)}</time><br><strong>${esc(e.title)}</strong><br>${esc(e.detail)}</div></div>`).join('') || '<p class="note">尚無事件。狀態改變、海纜新增障礙或修復日期變更時會記錄在這裡。</p>';
   $('#sources').innerHTML = `資料來源：<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>（${when(state.sources.faults.ts)}）、<a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">TeleGeography Submarine Cable Map</a>（CC BY-NC-SA）、<a href="https://ioda.inetintel.cc.gatech.edu/country/TW" target="_blank" rel="noopener">IODA</a>（${when(state.sources.ioda.ts)}）、Natural Earth。延遲與 DNS 由本機直接量測。`;
 }
 

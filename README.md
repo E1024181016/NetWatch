@@ -2,7 +2,7 @@
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：1.3.1，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：1.3.2，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
 - 直接使用：到 [Releases](https://github.com/E1024181016/NetWatch/releases) 下載 `NetWatch-版本.exe`，雙擊即可，不需安裝 .NET 或 Node.js（Windows 10／11 64 位元）。設定與監測資料存於 `%LOCALAPPDATA%\NetWatch`，要移除時結束監測後刪除該資料夾與 EXE 即可
 - 從原始碼安裝：先安裝 Node.js 24 以上與 .NET 8 SDK，再執行 `desktop\build.bat` 產生 `NetWatch.exe`
@@ -54,5 +54,6 @@
 - 延遲變化與海纜障礙同時出現，不等於有因果關係；一般使用者端無法直接得知封包走哪條海纜
 - 路由只看得到去程。城市由路由器主機名稱推測，可能過時；AWS 等業者的內部節點多半不回應。為辨識電信商，會把路徑上的公開節點位址送往 DNS 查詢（Team Cymru），不含你的對外 IP
 - 服務實測只看首頁有沒有回應，偵測不到登入、傳訊息或動態載入等 App 內部問題。Meta 官方狀態只涵蓋商業平台，LINE 只涵蓋 API；未採用 Downdetector，因為它拒絕自動存取
+- 服務與 DNS 圖示取自各業者的官方來源，商標屬各業者所有，僅用於辨識
 - 量測結果只代表這台電腦所用的 ISP
 - 數發部沒有提供 API，本程式解析其網頁。網頁改版時會顯示更新失敗並保留舊資料
