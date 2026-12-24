@@ -1,0 +1,208 @@
+use crate::re;
+use crate::tables::{self as T, get};
+use crate::util::{get_json, get_text, now, par};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+
+pub const FAULT: &str = "https://moda.gov.tw/major-policies/subseacable/fault/1749";
+pub const MAINTENANCE: &str = "https://moda.gov.tw/major-policies/subseacable/maintenance/1751";
+const MAP: &str = "https://www.submarinecablemap.com/api/v3/";
+const IODA: &str = "https://api.ioda.inetintel.cc.gatech.edu/v2/signals/raw/country/TW";
+type Res = Result<Value, String>;
+fn arr(v: &Value) -> &[Value] { v.as_array().map_or(&[], |a| a) }
+fn st<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
+
+fn text(h: &str) -> String {
+    let s = re!(r"<[^>]+>").replace_all(h, "");
+    let s = re!(r"(?i)&(#x?[\da-f]+|\w+);").replace_all(&s, |c: &regex::Captures| {
+        let e = &c[1];
+        let code = e.strip_prefix('#').and_then(|n| if let Some(x) = n.strip_prefix(['x', 'X']) { u32::from_str_radix(x, 16).ok() } else { n.parse().ok() }).and_then(char::from_u32);
+        code.map(String::from).unwrap_or_else(|| match e { "nbsp" => " ", "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", _ => &c[0] }.to_string())
+    });
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// 展開 rowspan / colspan，回傳純文字二維陣列
+pub fn parse_table(html: &str) -> Option<Vec<Vec<String>>> {
+    let table = re!(r"(?is)<table.*?</table>").find(html)?.as_str();
+    let mut grid: Vec<Vec<Option<String>>> = vec![];
+    for (y, tr) in re!(r"(?is)<tr[^>]*>(.*?)</tr>").captures_iter(table).enumerate() {
+        if grid.len() <= y { grid.resize(y + 1, vec![]); }
+        let mut x = 0;
+        for c in re!(r"(?is)<t[dh]([^>]*)>(.*?)</t[dh]>").captures_iter(&tr[1]) {
+            while grid[y].get(x).is_some_and(Option::is_some) { x += 1; }
+            let span = |r: &regex::Regex| r.captures(&c[1]).and_then(|m| m[1].parse::<usize>().ok()).unwrap_or(1).clamp(1, 50);
+            let (rs, cs, t) = (span(re!(r#"(?i)rowspan="?(\d+)"#)), span(re!(r#"(?i)colspan="?(\d+)"#)), text(&c[2]));
+            if grid.len() < y + rs { grid.resize(y + rs, vec![]); }
+            for row in &mut grid[y..y + rs] { if row.len() < x + cs { row.resize(x + cs, None); } for v in &mut row[x..x + cs] { *v = Some(t.clone()); } }
+            x += cs;
+        }
+    }
+    Some(grid.into_iter().map(|r| r.into_iter().map(Option::unwrap_or_default).collect()).collect())
+}
+pub fn roc_date(s: &str) -> Option<String> {
+    let m = re!(r"(\d{2,3})/(\d{1,2})/(\d{1,2})").captures(s)?;
+    Some(format!("{}-{:0>2}-{:0>2}", m[1].parse::<i32>().ok()? + 1911, &m[2], &m[3]))
+}
+/// 官方名稱對應到地圖上的海纜；國內線在地圖上以 TPKM2 / TPKM3 的整體系統呈現
+pub fn map_cable(name: &str) -> (Option<String>, bool, Option<&'static str>) {
+    let code = re!(r"[（(]\s*([A-Za-z][A-Za-z0-9 /-]*?)\s*[)）]").captures(name).map(|c| c[1].to_string());
+    let domestic = re!("[臺台]馬|[臺台]金|[臺台]澎|澎金|金馬").is_match(name);
+    let id = if domestic {
+        if name.contains("二號") { Some("taiwan-penghu-kinmen-matsu-no-2-tpkm2") } else if name.contains("三號") { Some("taiwan-penghu-kinmen-matsu-no-3-tpkm3") } else if name.contains("四號") { Some("taiwan-matsu-no-4") } else { None }
+    } else { code.as_ref().and_then(|c| c.to_uppercase().split('/').find_map(|p| get(T::MAP_ID, &p.chars().filter(char::is_ascii_alphanumeric).collect::<String>()))) };
+    (code, domestic, id)
+}
+pub fn parse_faults(html: &str) -> Res {
+    let bad = || "障礙表格式已變更，無法解析".to_string();
+    let grid = parse_table(html).filter(|g| g.first().is_some_and(|r| r.concat().contains("海纜名稱"))).ok_or_else(bad)?;
+    let faults: Vec<Value> = grid[1..].iter().filter(|r| r.len() >= 6 && roc_date(&r[2]).is_some()).map(|r| {
+        let (code, domestic, id) = map_cable(&r[1]);
+        json!({ "name": re!(r"\s*[（(].*$").replace(&r[1], ""), "code": code, "domestic": domestic, "mapId": id, "since": roc_date(&r[2]), "detail": r[3], "alt": r[4],
+            "eta": roc_date(&r[5]), "retiring": r[5].contains("除役"), "etaText": r[5], "kind": if r[3].contains("部分芯線") { "partial" } else if r[3].contains('斷') { "cut" } else { "other" } })
+    }).collect();
+    // 沒有列卻也沒寫「無」，視為格式變更，避免誤報「全部修復」
+    if faults.is_empty() && !grid[1..].iter().any(|r| r.concat().contains('無')) { return Err(bad()); }
+    let head = &html[..html.find("<table").unwrap_or(0)];
+    Ok(json!({ "updated": re!("日期[:：][^<]*").find_iter(head).last().and_then(|m| roc_date(m.as_str())), "faults": faults }))
+}
+pub fn parse_maintenance(html: &str) -> Res {
+    let grid = parse_table(html).filter(|g| g.first().is_some_and(|r| r.concat().contains("海纜名稱"))).ok_or("維修表格式已變更，無法解析")?;
+    Ok(grid[1..].iter().filter(|r| r.len() >= 5 && r[1] != "無").map(|r| { let (code, domestic, id) = map_cable(&r[1]); json!({ "name": r[1], "code": code, "domestic": domestic, "mapId": id, "eta": r[2], "detail": r[3], "alt": r[4] }) }).collect())
+}
+fn key(f: &Value) -> String { format!("{}|{}|{}", st(f, "name"), st(f, "since"), st(f, "detail")) }
+/// 回傳（新增、移除、改期與原日期）
+pub fn diff_faults<'a>(prev: &'a [Value], next: &'a [Value]) -> (Vec<&'a Value>, Vec<&'a Value>, Vec<(&'a Value, &'a str)>) {
+    let find = |l: &'a [Value], f: &Value| l.iter().find(|x| key(x) == key(f));
+    (next.iter().filter(|f| find(prev, f).is_none()).collect(), prev.iter().filter(|f| find(next, f).is_none()).collect(),
+        next.iter().filter_map(|f| { let was = st(find(prev, f)?, "etaText"); (was != st(f, "etaText")).then_some((f, was)) }).collect())
+}
+pub fn fetch_faults() -> Res { parse_faults(&get_text(FAULT, 30)?) }
+pub fn fetch_maintenance() -> Res { parse_maintenance(&get_text(MAINTENANCE, 30)?) }
+
+pub fn landing_regions<'a>(points: impl IntoIterator<Item = &'a str>) -> Vec<&'static str> {
+    let hk = re!("^(tseung-kwan-o|tong-fuk|chung-hom-kok|cape-daguilar|deep-water-bay|lantau|siu-sai-wan)");
+    let mut out = vec![];
+    for p in points {
+        let r = if p.ends_with("-japan") { "jp" } else if p.ends_with("-south-korea") { "kr" } else if p.ends_with("-singapore") { "sg" } else if p.ends_with("-united-states") { "us" } else if p.ends_with("-australia") { "au" } else if p.ends_with("-china") { if hk.is_match(p) { "hk" } else { "cn" } } else { continue };
+        if !out.contains(&r) { out.push(r); }
+    }
+    out
+}
+/// 登陸站所屬區域；tw 只算本島，金門、馬祖、澎湖不能代表本島的對外線路
+pub fn landing_region(l: &Value) -> Option<&'static str> {
+    if st(l, "id").ends_with("-taiwan") { return (l["at"][0].as_f64()? >= 120.0 && l["at"][1].as_f64()? <= 25.5).then_some("tw"); }
+    landing_regions([st(l, "id")]).first().copied()
+}
+pub fn fetch_cables() -> Res {
+    let urls = ["cable/cable-geo.json", "landing-point/landing-point-geo.json", "country/taiwan.json"].map(|p| format!("{MAP}{p}"));
+    let mut r = par(&urls, |u| get_json(u, 60)).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let (tw, land, geo) = (r.pop().unwrap(), r.pop().unwrap(), r.pop().unwrap());
+    let info: HashMap<&str, &Value> = arr(&tw["cables"]).iter().map(|c| (st(c, "id"), c)).collect();
+    if info.is_empty() || arr(&geo["features"]).is_empty() { return Err("格式已變更".into()); }
+    let r3 = |v: &Value| json!((v.as_f64().unwrap_or(0.0) * 1000.0).round() / 1000.0);
+    let pt = |p: &Value| json!([r3(&p[0]), r3(&p[1])]);
+    let mut cables = Map::new();
+    for f in arr(&geo["features"]) {
+        let (id, g) = (st(&f["properties"], "id"), &f["geometry"]);
+        let c = cables.entry(id).or_insert_with(|| json!({ "id": id, "name": f["properties"]["name"], "tw": info.contains_key(id), "lines": [] }));
+        let one = [g["coordinates"].clone()];
+        let lines = if g["type"] == "LineString" { &one[..] } else { arr(&g["coordinates"]) };
+        c["lines"].as_array_mut().unwrap().extend(lines.iter().map(|l| Value::Array(arr(l).iter().map(pt).collect())));
+    }
+    let ids: Vec<&str> = info.keys().copied().collect();
+    let len: HashMap<&str, Value> = ids.iter().copied().zip(par(&ids, |id| get_json(&format!("{MAP}cable/{id}.json"), 30).map_or(Value::Null, |j| j["length"].clone()))).collect();
+    for (id, i) in &info { if let Some(c) = cables.get_mut(*id) {
+        c["planned"] = i["is_planned"].clone(); c["rfs"] = i["rfs_year"].clone(); c["length"] = len[id].clone();
+        c["regions"] = json!(landing_regions(arr(&i["landing_points"]).iter().filter_map(Value::as_str)));
+    } }
+    let pts: std::collections::HashSet<&str> = info.values().flat_map(|c| arr(&c["landing_points"])).filter_map(Value::as_str).collect();
+    let landings: Vec<_> = arr(&land["features"]).iter().filter(|f| pts.contains(st(&f["properties"], "id"))).map(|f| json!({ "id": f["properties"]["id"], "name": f["properties"]["name"], "at": pt(&f["geometry"]["coordinates"]) })).collect();
+    Ok(json!({ "cables": cables.into_iter().map(|x| x.1).collect::<Vec<_>>(), "landings": landings }))
+}
+
+pub fn fetch_ioda() -> Res { let t = now() / 1000; parse_ioda(&get_json(&format!("{IODA}?from={}&until={t}", t - 86400), 30)?) }
+pub fn parse_ioda(j: &Value) -> Res {
+    let groups = j["data"].as_array().ok_or("格式已變更")?;
+    Ok(groups.iter().flat_map(arr).filter_map(|s| {
+        let name = match st(s, "datasource") { "bgp" => "全球可見的 BGP 路由", "ping-slash24" => "可回應 ping 的 /24 網段", _ => return None };
+        let vals: Vec<(i64, f64)> = arr(&s["values"]).iter().enumerate().filter_map(|(i, v)| Some((s["from"].as_i64()? + i as i64 * s["step"].as_i64()?, v.as_f64()?))).collect();
+        let (mid, last) = (crate::util::median(vals.iter().map(|v| Some(v.1))), vals.last());
+        let ratio = last.zip(mid).filter(|(_, m)| *m != 0.0).map(|(l, m)| l.1 / m);
+        Some(json!({ "id": s["datasource"], "name": name, "value": last.map(|l| l.1), "at": last.map(|l| l.0 * 1000), "median": mid, "ratio": ratio, "state": match ratio { None => "learning", Some(r) if r < 0.8 => "down", Some(r) if r < 0.95 => "degraded", _ => "ok" } }))
+    }).collect())
+}
+
+// ---------- 由「距某地約 N 公里」推估障礙位置 ----------
+pub fn km(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let r = std::f64::consts::PI / 180.0;
+    let s = ((b[1] - a[1]) * r / 2.0).sin().powi(2) + (a[1] * r).cos() * (b[1] * r).cos() * ((b[0] - a[0]) * r / 2.0).sin().powi(2);
+    12742.0 * s.sqrt().min(1.0).asin()
+}
+/// 國內海纜在地圖上是整個系統，需排除往其他離島的分段
+pub fn segment_filter(name: &str) -> fn([f64; 2]) -> bool {
+    if re!("[臺台]馬").is_match(name) { |p| p[1] >= 25.2 } else if re!("[臺台]金|[臺台]澎|澎金").is_match(name) { |p| p[1] < 25.2 } else { |_| true }
+}
+pub fn locate_fault(detail: &str, lines: &Value, accept: fn([f64; 2]) -> bool) -> Option<[f64; 2]> {
+    let m = re!(r"距\s*(.+?)約?\s*([\d.]+)\s*公里").captures(detail)?;
+    let from = T::LANDMARKS.iter().find(|(k, _)| m[1].contains(k))?.1;
+    let dist: f64 = m[2].parse().ok()?;
+    let p = |v: &Value| Some([v[0].as_f64()?, v[1].as_f64()?]);
+    let mut best: Option<(f64, [f64; 2])> = None;
+    for l in arr(lines) { for w in arr(l).windows(2) {
+        let (Some(a), Some(b)) = (p(&w[0]), p(&w[1])) else { continue };
+        let n = (km(a, b) / 2.0).ceil().clamp(1.0, 400.0) as usize;
+        for k in 0..=n {
+            let q = [0, 1].map(|d| a[d] + (b[d] - a[d]) * k as f64 / n as f64);
+            let err = (km(from, q) - dist).abs();
+            if accept(q) && best.is_none_or(|x| err < x.0) { best = Some((err, q)); }
+        }
+    } }
+    best.filter(|b| b.0 < 40.0).map(|b| b.1.map(|n| (n * 100.0).round() / 100.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const HTML: &str = include_str!("../test/fault.html");
+    #[test]
+    fn official_faults() {
+        let j = parse_faults(HTML).unwrap();
+        let f = arr(&j["faults"]);
+        assert_eq!((st(&j, "updated"), f.len()), ("2026-12-24", 9));
+        assert_eq!(f[..3].iter().map(|f| [st(f, "code"), st(f, "since"), st(f, "kind")]).collect::<Vec<_>>(), [["TDM2", "2025-10-07", "partial"], ["TDM2", "2026-07-26", "partial"], ["TDM2", "2026-10-06", "cut"]]);
+        let by = |c: &str| f.iter().find(|f| st(f, "code") == c).unwrap();
+        assert_eq!((st(by("SJC2"), "eta"), st(by("SJC2"), "name")), ("2026-12-30", "東南亞日本二號"));
+        assert_eq!(by("APCN-2")["retiring"], true);
+        assert_eq!(st(by("TM3"), "mapId"), "taiwan-penghu-kinmen-matsu-no-3-tpkm3");
+        assert!(by("TK2")["domestic"] == true && by("TPE")["domestic"] == false);
+        // 格式變更時報錯，不會誤判為全部修復
+        assert!(parse_faults("<html>維護中</html>").is_err());
+        assert!(parse_faults(&re!(r"\d{3}/\d+/\d+").replace_all(HTML, "?")).is_err());
+        assert_eq!(parse_maintenance(include_str!("../test/maintenance.html")).unwrap(), json!([]));
+    }
+    #[test]
+    fn diff() {
+        let f = |n: &str, e: &str| json!({ "name": n, "since": "1", "detail": "x", "etaText": e });
+        let (p, n) = ([f("A", "1"), f("B", "1")], [f("A", "2"), f("C", "1")]);
+        let (a, r, c) = diff_faults(&p, &n);
+        assert_eq!((st(a[0], "name"), st(r[0], "name"), c[0].1), ("C", "B", "1"));
+    }
+    #[test]
+    fn position() {
+        let at = locate_fault("距淡水沙崙約58公里處斷纜", &json!([[[121.41, 25.18], [121.41, 27]]]), |_| true).unwrap();
+        assert!((at[1] - 25.7).abs() < 0.03);
+        let two = json!([[[121.41, 25.18], [118.4, 24.4]], [[121.41, 25.18], [120.49, 26.37]]]);
+        assert!(locate_fault("距淡水沙崙約150公里處", &two, segment_filter("臺馬二號海纜")).unwrap()[1] > 25.8);
+        assert_eq!(locate_fault("距某地約5公里處", &json!([[[0, 0], [1, 1]]]), |_| true), None);
+    }
+    #[test]
+    fn ioda() {
+        let x = &parse_ioda(&json!({"data": [[{"datasource": "bgp", "from": 0, "step": 300, "values": [100, 100, 100, 70, null]}]]})).unwrap()[0];
+        assert_eq!((x["value"].as_f64(), x["at"].as_i64(), st(x, "state")), (Some(70.), Some(900000), "down"));
+    }
+    #[test]
+    fn landings() {
+        let r = |id: &str, x: f64, y: f64| landing_region(&json!({ "id": id, "at": [x, y] }));
+        assert_eq!([r("toucheng-taiwan", 121.8, 24.9), r("lake-ci-taiwan", 118.3, 24.5), r("dongyin-taiwan", 120.5, 26.4), r("chikura-japan", 140., 35.)], [Some("tw"), None, None, Some("jp")]);
+    }
+}

@@ -1,6 +1,5 @@
 @echo off
-rem Rebuild NetWatch.exe (needs .NET 8 SDK)
-cd /d "%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -File make-icon.ps1 || exit /b 1
-dotnet build -c Release -o out --nologo -v q || exit /b 1
-copy /y out\NetWatch.exe .. >nul && copy /y out\NetWatch.dll .. >nul && copy /y out\NetWatch.runtimeconfig.json .. >nul
+rem Rebuild NetWatch.exe (needs Rust and the Visual Studio C++ build tools; quit NetWatch first)
+cd /d "%~dp0.."
+cargo build --release --locked || exit /b 1
+copy /y target\release\NetWatch.exe . >nul

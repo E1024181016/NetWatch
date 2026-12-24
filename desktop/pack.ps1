@@ -1,23 +1,23 @@
-# Build the single-file app: dist\NetWatch-<version>.exe
-# Needs .NET 8 SDK, runtime\node.exe and runtime\LICENSE-node.txt
+# Build the release files: dist\NetWatch-<version>.exe and its third-party licenses
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$version = (Get-Content "$root\package.json" -Raw | ConvertFrom-Json).version
-$dist = "$root\dist"; $stage = "$dist\payload"; $zip = "$dist\payload.zip"; $pub = "$dist\publish"
-foreach ($d in $stage, $pub) { if (Test-Path $d) { Remove-Item $d -Recurse -Force } }
-if (Test-Path $zip) { Remove-Item $zip -Force }
-New-Item -ItemType Directory -Force "$stage\runtime", "$stage\licenses" | Out-Null
-foreach ($f in 'server.mjs', 'config.json', 'package.json', 'README.md', 'CHANGELOG.md') { Copy-Item "$root\$f" $stage }
-foreach ($d in 'lib', 'public') { Copy-Item "$root\$d" $stage -Recurse }
-Copy-Item "$root\runtime\node.exe" "$stage\runtime"
-Copy-Item "$root\runtime\LICENSE-node.txt" "$stage\licenses\Node.js.txt"
-foreach ($f in 'LICENSE.txt', 'ThirdPartyNotices.txt') { Copy-Item "$env:ProgramFiles\dotnet\$f" "$stage\licenses\dotnet-$f" }
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
-dotnet publish "$PSScriptRoot\NetWatch.csproj" -c Release -o $pub "-p:Payload=$zip" --nologo -v q
-if ($LASTEXITCODE) { throw 'publish failed' }
+$version = [regex]::Match((Get-Content "$root\Cargo.toml" -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+$dist = "$root\dist"; New-Item -ItemType Directory -Force $dist | Out-Null
+Push-Location $root
+try {
+  cargo build --release --locked
+  if ($LASTEXITCODE) { throw 'build failed' }
+  $crates = cargo tree --locked --prefix none -e normal --target x86_64-pc-windows-msvc -f '{p}|{l}' | ForEach-Object { $_ -replace ' \(\*\)$', '' } | Sort-Object -Unique
+} finally { Pop-Location }
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
+$out = foreach ($c in $crates) {
+  $m = [regex]::Match($c, '^(\S+) v([^ |]+)[^|]*\|(.*)$')
+  if (!$m.Success -or $m.Groups[1].Value -eq 'netwatch') { continue }
+  "===== $($m.Groups[1].Value) $($m.Groups[2].Value) ($($m.Groups[3].Value)) ====="
+  Get-ChildItem "$cargoHome\registry\src\*\$($m.Groups[1].Value)-$($m.Groups[2].Value)\*" -File | Where-Object Name -match '^(LICEN[CS]E|COPYING|NOTICE)' | ForEach-Object { Get-Content $_.FullName -Raw -Encoding UTF8 }
+}
 $exe = "$dist\NetWatch-$version.exe"
-Move-Item "$pub\NetWatch.exe" $exe -Force
-Remove-Item $stage, $pub -Recurse -Force; Remove-Item $zip -Force
+Copy-Item "$root\target\release\NetWatch.exe" $exe -Force
+[IO.File]::WriteAllLines("$dist\NetWatch-$version-licenses.txt", [string[]]$out)
 "$exe  $([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB"
 (Get-FileHash $exe -Algorithm SHA256).Hash

@@ -2,19 +2,17 @@
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：1.7.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：2.0.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
-- 直接使用：到 [Releases](https://github.com/E1024181016/NetWatch/releases) 下載 `NetWatch-版本.exe`，雙擊即可，不需安裝 .NET 或 Node.js（Windows 10／11 64 位元）。設定與監測資料存於 `%LOCALAPPDATA%\NetWatch`，要移除時結束監測後刪除該資料夾與 EXE 即可
-- 從原始碼安裝：先安裝 Node.js 24 以上與 .NET 8 SDK，再執行 `desktop\build.bat` 產生 `NetWatch.exe`
-- 自行編譯的資料夾版：雙擊 `NetWatch.exe`。需要 .NET 8 桌面執行階段與 Microsoft Edge；若有 `runtime\node.exe` 會優先使用，否則使用系統安裝的 Node.js
+- 直接使用：到 [Releases](https://github.com/E1024181016/NetWatch/releases) 下載 `NetWatch-版本.exe`，雙擊即可，不需安裝其他軟體（Windows 10／11 64 位元；畫面使用系統內建的 WebView2，沒有時改用瀏覽器開啟）。設定與監測資料存於 `%LOCALAPPDATA%\NetWatch`，要移除時結束監測後刪除該資料夾與 EXE 即可
+- 從原始碼編譯：安裝 Rust 與 Visual Studio C++ 建置工具，結束 NetWatch 後執行 `desktop\build.bat`，會在本資料夾產生 `NetWatch.exe`；旁邊有 `config.json` 時，設定與資料都放在本資料夾
 - 關閉視窗後會留在系統匣繼續監測；要停止請在系統匣圖示按右鍵選「結束監測」
 - 狀態改變、海纜新增障礙或修復日期變更時，會跳出 Windows 通知
-- 瀏覽器模式：執行 `start.bat`（需安裝 Node.js 24 以上），再開啟 http://127.0.0.1:8787
-- 重新編譯桌面應用：`desktop\build.bat`（需 .NET 8 SDK，並先結束 NetWatch）
-- 打包單一 EXE：執行 `desktop\pack.ps1`，產生於 `dist\`
+- 瀏覽器模式：執行 `NetWatch.exe --serve`，再開啟 http://127.0.0.1:8787；要停止請結束該程序
+- 打包發行檔：執行 `desktop\pack.ps1`，EXE 與第三方授權清單產生於 `dist\`
 - 畫面分為總覽、服務障礙、區域延遲、DNS、事件五頁；分頁上的數字是異常項目數，事件頁則是未讀數
-- 記錄檔：`data\netwatch.log`
-- 測試：`node --test`
+- 記錄檔：`data\netwatch.log`，超過 1 MB 時換新檔並保留前一份
+- 測試：`cargo test`；地球儀的海纜區段計算另用 `node --test`
 
 ## 監測內容
 
@@ -34,7 +32,7 @@
 | 台灣 BGP 路由與網段存活 | IODA API | 10 分鐘 |
 | 海纜路線 | TeleGeography（CC BY-NC-SA，僅限非商業使用） | 7 天 |
 
-## 判讀規則（`lib/analyze.mjs`）
+## 判讀規則（`src/analyze.rs`）
 
 - 無法連線：連續 3 回合全部失敗
 - 品質下降：近 10 回合丟包達 20% 且比平時多 15 個百分點（尚無平時值時門檻為 50%），或延遲超過平時的 1.4 倍且多出 20 ms。平時值為 7 天中位數
