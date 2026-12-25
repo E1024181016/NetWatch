@@ -72,6 +72,8 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
         (true, "/api/game") => match crate::games::game(&q("id").unwrap_or_default()) { None => err(400, "沒有這個遊戲"), Some(g) => if e.start_game(g) { json_out(200, &e.lab_view()) } else { err(409, BUSY) } },
         (true, "/api/update") => if e.ask_update() { json_out(200, &json!({})) } else { err(409, "目前沒有可以自動安裝的新版本") },
         (true, "/api/mini") => if e.ask_mini(q("on").as_deref() == Some("1")) { json_out(200, &json!({})) } else { err(404, "只有電腦版的視窗程式有小視窗") },
+        (true, "/api/full") => if e.ask_full(q("on").as_deref() == Some("1")) { json_out(200, &json!({})) } else { err(404, "只有電腦版的視窗程式可以切換") },
+        (true, "/api/wall") => if e.ask_wall(q("on").as_deref() == Some("1")) { json_out(200, &json!({})) } else { err(404, "只有電腦版的視窗程式可以當桌布") },
         (true, "/api/lab/stop") => { e.stop_lab(); json_out(200, &json!({})) }
         (true, "/api/trace") => {
             if TRACING.swap(true, Ordering::SeqCst) { return err(429, "已有路由追蹤進行中，請稍候"); }

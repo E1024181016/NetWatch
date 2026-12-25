@@ -49,8 +49,12 @@ struct Mem {
 }
 struct Path { ip: String, reached: bool, max: u8, hops: Vec<Hop>, segments: Vec<Segment>, sig: Vec<String> }
 
-/// 小視窗的開關、開始更新、更新進度
-pub struct Desk { pub mini: fn(bool), pub update: fn(), pub progress: fn() -> Value }
+#[cfg(not(target_os = "android"))]
+fn on_desk() -> bool { crate::wall::on() }
+#[cfg(target_os = "android")]
+fn on_desk() -> bool { false }
+/// 視窗程式提供的功能：小視窗、全螢幕、桌布、更新與更新進度
+pub struct Desk { pub mini: fn(bool), pub full: fn(bool), pub wall: fn(bool), pub update: fn(), pub progress: fn() -> Value }
 /// 小視窗需要的摘要；regions 為 (代號, 名稱, 是否境內, 狀態, 最快端點的延遲)
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg(not(target_os = "android"))]
@@ -614,6 +618,8 @@ impl Engine {
     pub fn set_mini(&self, on: bool) { self.mini_on.store(on, std::sync::atomic::Ordering::SeqCst); }
     /// 這個平台沒有小視窗時回傳 false
     pub fn ask_mini(&self, on: bool) -> bool { self.desk.get().map(|d| (d.mini)(on)).is_some() }
+    pub fn ask_full(&self, on: bool) -> bool { self.desk.get().map(|d| (d.full)(on)).is_some() }
+    pub fn ask_wall(&self, on: bool) -> bool { self.desk.get().map(|d| (d.wall)(on)).is_some() }
     pub fn ask_update(&self) -> bool { self.new_version().is_some() && self.desk.get().map(|d| (d.update)()).is_some() }
     pub fn state(&self) -> Value {
         let events = self.db.events(60);
@@ -651,7 +657,7 @@ impl Engine {
             ("version", json!(env!("CARGO_PKG_VERSION"))), ("now", json!(now())), ("interval", json!(self.set().probe(&self.cfg))), ("events", json!(events)),
             ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("outages", json!(data("outages"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
             ("traffic", json!({ "tpix": tp, "tpixError": tpix.and_then(|s| s.error.as_ref()), "pc": pc })), ("services", json!(m.svc_view)), ("localFault", json!(m.local_fault)), ("cables", json!(cables)),
-            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "outages": src("outages"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
+            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "outages": src("outages"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("wall", json!(on_desk())), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
         ] { o[k] = v; }
         o
     }

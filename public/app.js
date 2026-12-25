@@ -1,6 +1,7 @@
 import { Globe, VIEWS } from './globe.js';
 import { cableSegment } from './cablepath.js';
 import { network } from './wayfind.js';
+import { Player, playlist } from './show.js';
 import { CENTER, byPlace, countryName } from './world.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -51,6 +52,7 @@ let upOpen = false, upTimer = null, upShown = false;
 function renderUpdate() {
   const u = state.update;
   // 從系統匣開始更新時，自動顯示進度
+  if (wall) return;
   if (u?.progress?.step && !upShown && !$('#trace').open) { upShown = upOpen = true; $('#trace').showModal(); }
   if (!u && upOpen) $('#trace').close(); // 已更新完成
   if (!upOpen || !u) return;
@@ -868,9 +870,10 @@ const peer = ip => apps?.programs.flatMap(p => p.items).filter(i => i.ip === ip 
 let apps = null, appTimer = null, appHtml = '', appAll = new Set();
 const liveOn = () => page() === 'overview' && side === 'live', appsOn = () => page() === 'lab' && labTab === 'apps' || liveOn();
 async function loadApps() {
-  clearTimeout(appTimer); if (!appsOn()) return;
+  clearTimeout(appTimer); if (!appsOn() && !player) return;
   if (!document.hidden) try { apps = await api('/api/programs'); if (liveOn()) { liveErr = null; renderLive(); drawLive(false); } else renderApps(); } catch (x) { $('#appsum').textContent = liveErr = x.message; if (liveOn()) renderLive(); }
-  clearTimeout(appTimer); if (appsOn()) appTimer = setTimeout(loadApps, apps?.programs.some(p => p.items.some(i => i.wait)) || apps?.udp?.state === 'asking' ? 1000 : 3000);
+  clearTimeout(appTimer); if (player && !liveOn()) appTimer = setTimeout(loadApps, 10000); // 展示中持續更新，有連線時才排入輪播
+  else if (appsOn()) appTimer = setTimeout(loadApps, apps?.programs.some(p => p.items.some(i => i.wait)) || apps?.udp?.state === 'asking' ? 1000 : 3000);
 }
 function renderApps() {
   if (!apps) return;
@@ -1002,7 +1005,7 @@ async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
-    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) pickOutage(h.mark); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false);
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) pickOutage(h.mark); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false); if (wall) startShow();
     // 路網約需 0.2 秒建立，等畫面先出來
     setTimeout(() => { try { net = network(m.cables, land); drawRoute(false); } catch { /* 沒有路網時仍以弧線表示 */ } }, 600);
   } catch { setTimeout(loadMap, 5000); }
@@ -1031,7 +1034,69 @@ $('#views').addEventListener('click', e => { if (!VIEWS[e.target.dataset.v]) ret
 $('#zoom').addEventListener('click', e => { const f = +e.target.dataset.z; if (f) globe?.zoom(f); });
 $('#ranges').addEventListener('click', e => { if (!e.target.dataset.h) return; press($('#ranges'), e.target); hours = +e.target.dataset.h; loadHist(); });
 
+// ---------- 全螢幕展示 ----------
+const mapHome = $('#map'), mapSpot = document.createElement('div'); // 外層有動畫，固定定位會受限，展示時移到最外層
+const wall = new URLSearchParams(location.search).has('wall'); // 動態桌布的視窗：一直播放，不能操作
+let player = null, showWas = null, showTick = null, idle = null, awake = null;
+const showCap = {
+  world: () => ['全球海纜', `${map.cables.length} 條海纜，其中 ${state.cables.filter(c => c.regions?.length && !c.planned).length} 條連到台灣`, []],
+  nation: () => {
+    const n = nationName(nation), d = cur(), live = d?.cables.filter(c => !c.planned) ?? [];
+    if (abroadNow()) { const to = new Map(); for (const c of live) for (const k of c.to) to.set(k, (to.get(k) ?? 0) + 1); return [`${n}海纜`, d ? `${live.filter(c => c.to.length).length} 條國際海纜，直達 ${to.size} 國` : '讀取海纜資料中', [...to].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => [nationName(k), `${v} 條`])]; }
+    const g = new Map(); for (const f of state.faults?.faults ?? []) { const k = f.code ?? f.name; g.set(k, [f.name, f.kind === 'cut' || g.get(k)?.[2] === 'critical' ? '斷纜' : '部分受損', f.kind === 'cut' || g.get(k)?.[2] === 'critical' ? 'critical' : 'warning']); }
+    return ['台灣海纜', state.faults ? (g.size ? `目前 ${g.size} 條海纜障礙中` : '目前沒有海纜障礙') : '尚未取得障礙資料', [...g.values()]];
+  },
+  live: () => { const { spots, lost } = liveSpots(), n = new Set([...spots.flatMap(s => s.list), ...lost].map(x => x.program)).size, away = spots.filter(s => !s.home); return ['即時連線', `${n} 個程式，${away.length ? `連到國外 ${away.length} 個地點` : '都在台灣境內'}`, spots.map(s => [s.name, liveBy(s).map(x => x[0]).slice(0, 3).join('、')])]; },
+  outages: () => { const l = state.outages?.list, now = l?.filter(o => !o.until) ?? [], past = l?.filter(o => o.until) ?? []; return ['全球斷網', !l ? '尚未取得資料' : now.length ? `${now.length} 個國家的網路中斷中` : '目前沒有國家大規模斷網', [...now.map(o => [countryName(o.cc), `剩 ${Math.round(o.now * 100)}%`, outLevel(o)]), ...past.map(o => [countryName(o.cc), `${when(o.until)} 恢復`])]]; },
+};
+const showList = () => playlist({ mobile: state.mobile, places: liveSpots().spots.filter(s => !s.home).length });
+const put = (e, html) => { if (e.dataset.html !== html) e.innerHTML = e.dataset.html = html; };
+function showScene() {
+  const s = player.scene, side0 = { world: 'faults', nation: 'faults', live: 'live', outages: 'outages' }[s];
+  hideTip(); setSide(side0);
+  if (s === 'world') { press($('#views'), $('#views [data-v=globe]')); applyNation(false); globe.goto([globe.lon, 14, .42]); globe.setAuto({ turn: 4 }); }
+  if (s === 'nation') { press($('#views'), $('#views [data-v=tw]')); applyNation(false); abroadNow() ? flyNation(true) : globe.fly('asia'); globe.setAuto({ sway: 7 }); }
+  if (s === 'live') globe.setAuto({ sway: 16 });
+  if (s === 'outages') { const o = state.outages?.list.some(o => !o.until); globe.setAuto(o ? { sway: 14 } : { turn: 4 }); }
+  drawRoute(s === 'live'); drawShow();
+}
+function drawShow() {
+  if (!player) return;
+  const now = performance.now(), d = new Date();
+  if (player.update(showList(), now)) return showScene();
+  if (player.progress(now) >= 1) { player.go(1, now); return showScene(); }
+  const [title, sub, rows] = showCap[player.scene](), room = Math.max(3, Math.floor((innerHeight * .5 - 110) / 30)), more = rows.length > room ? rows.length - room + 1 : 0;
+  put($('#scap'), `<h2>${esc(title)}</h2><p>${esc(sub)}</p><ul>${rows.slice(0, more ? room - 1 : room).map(r => `<li>${r[2] ? icon(r[2]) : ''}<strong>${esc(r[0])}</strong><span>${esc(r[1])}</span></li>`).join('')}${more ? `<li><span>另有 ${more} 項</span></li>` : ''}</ul>`);
+  $('#sclock').textContent = d.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false }); $('#sday').textContent = d.toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' });
+  put($('#sstate'), state.verdict ? icon(state.verdict.level) + esc(state.verdict.title) : '');
+  put($('#sdots'), player.list.map((k, i) => `<i class="${i === player.i ? 'on' : ''}"></i>`).join('')); $('#sdots .on')?.style.setProperty('--p', player.progress(now));
+}
+function wake() { clearTimeout(idle); root.dataset.show = 'on'; idle = setTimeout(() => { if (player && player.held == null) root.dataset.show = 'idle'; }, 3000); }
+async function startShow() {
+  if (player || !globe || !state) return;
+  showWas = { side, view: $('#views [aria-pressed=true]')?.dataset.v, cable: pickedCable, at: [globe.lon, globe.lat, globe.z], page: page() };
+  pickedCable = null; player = new Player(showList(), performance.now()); $('#show').hidden = false; wake(); mapHome.replaceWith(mapSpot); document.body.append(mapHome); globe.setBig(true); showScene(); showTick = setInterval(drawShow, 500);
+  $('#wallgo').hidden = state.mini == null; $('#wallgo').textContent = state.wall ? '關閉桌布' : '設為桌布';
+  if (wall) { root.dataset.show = 'idle'; clearTimeout(idle); globe.pace = 45; loadApps(); return; }
+  if (state.mini != null) { sessionStorage.setItem('full', 1); api('/api/full?on=1', { method: 'POST' }).catch(() => {}); } else document.documentElement.requestFullscreen?.().catch(() => {});
+  loadApps(); navigator.wakeLock?.request('screen').then(l => { player ? awake = l : l.release(); }, () => {}); // 播放時不讓螢幕自動關閉
+}
+function endShow() {
+  if (!player || wall) return;
+  clearInterval(showTick); clearTimeout(idle); player = null; $('#show').hidden = true; mapSpot.replaceWith(mapHome); delete root.dataset.show; hideTip(); globe.setBig(false); awake?.release().catch(() => {}); awake = null;
+  if (state.mini != null) { sessionStorage.removeItem('full'); api('/api/full?on=0', { method: 'POST' }).catch(() => {}); } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  const w = showWas; setSide(w.side); if (w.view) { press($('#views'), $(`#views [data-v=${w.view}]`)); applyNation(false); } pickedCable = w.cable; if (side === 'specs') renderSpecs(); drawRoute(false); globe.goto(w.at);
+}
+$('#showgo').addEventListener('click', startShow);
+$('#show').addEventListener('click', e => { const s = e.target.dataset.s; if (!s) return; const now = performance.now(); if (s === 'end') return endShow(); if (s === 'wall') { api(`/api/wall?on=${+!state.wall}`, { method: 'POST' }).then(loadState, () => {}); return endShow(); } if (s === 'hold') { player.pause(now); e.target.textContent = player.held == null ? '暫停' : '繼續'; wake(); } else { player.go(s === 'next' ? 1 : -1, now); showScene(); } });
+addEventListener('pointermove', () => { if (player) wake(); }); addEventListener('pointerdown', () => { if (player) wake(); });
+addEventListener('keydown', e => { if (!player || document.querySelector('dialog[open]')) return; if (e.key === 'Escape') endShow(); if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { player.go(e.key === 'ArrowRight' ? 1 : -1, performance.now()); showScene(); } });
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) endShow(); });
+addEventListener('hashchange', () => { if (player && page() !== 'overview') endShow(); });
+
 areas = await api('/countries.json').catch(() => [['東亞', [[HOME, '台灣']]]]);
 if (!areas.some(a => a[1].some(c => c[0] === nation))) nation = HOME;
-fillNation(); showPage(); await loadState(); if (abroadNow()) setNation(nation); await loadHist(); loadMap();
+fillNation(); showPage(); await loadState();
+if (sessionStorage.getItem('full')) { sessionStorage.removeItem('full'); api('/api/full?on=0', { method: 'POST' }).catch(() => {}); } // 展示中重新整理時恢復視窗
+ if (abroadNow()) setNation(nation); await loadHist(); loadMap();
 setInterval(loadState, 10000); setInterval(loadHist, 30000);

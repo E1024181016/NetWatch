@@ -1,15 +1,15 @@
 //! 視窗、系統匣與 Windows 通知
 use crate::db::Db;
 use crate::engine::{Desk, Engine, Note};
-use crate::{log, mini, selfup, serve, App};
+use crate::{log, mini, selfup, serve, wall, App};
 use std::ptr::{null, null_mut};
 use std::path::Path;
 use std::sync::OnceLock;
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
-use tao::platform::windows::IconExtWindows;
-use tao::window::{Icon, Theme, Window, WindowBuilder};
+use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
+use tao::window::{Fullscreen, Icon, Theme, Window, WindowBuilder};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
-enum Ev { Note(Note), Show, Folder, Quit, TaskbarCreated, Mini(bool), Check, Checked(Option<String>), Update }
+enum Ev { Note(Note), Show, Folder, Quit, TaskbarCreated, Mini(bool), Full(bool), Wall(bool), WallTick, Check, Checked(Option<String>), Update }
 static PROXY: OnceLock<EventLoopProxy<Ev>> = OnceLock::new();
 static SHOW: OnceLock<usize> = OnceLock::new();
 fn send(e: Ev) { if let Some(p) = PROXY.get() { let _ = p.send_event(e); } }
@@ -93,6 +93,7 @@ unsafe fn menu(h: HWND) {
         add(MF_STRING, 1, "開啟 NetWatch");
         let open = mini::OPEN.load(std::sync::atomic::Ordering::SeqCst);
         add(if open { MF_CHECKED } else { MF_STRING }, 4, "桌面小視窗");
+        add(if wall::on() { MF_CHECKED } else { MF_STRING }, 6, "動態桌布");
         add(MF_STRING, 2, "開啟資料夾");
         let new = crate::util::lock(&NEW).clone();
         add(MF_STRING, 5, &new.as_ref().map_or("檢查更新".into(), |v| format!("更新到 {v} 並重新啟動")));
@@ -103,7 +104,7 @@ unsafe fn menu(h: HWND) {
         let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, 0, h, null());
         PostMessageW(h, WM_NULL, 0, 0);
         DestroyMenu(m);
-        match c { 1 => send(Ev::Show), 2 => send(Ev::Folder), 3 => send(Ev::Quit), 4 => send(Ev::Mini(!open)), 5 => send(if new.is_some() { Ev::Update } else { Ev::Check }), _ => {} }
+        match c { 1 => send(Ev::Show), 2 => send(Ev::Folder), 3 => send(Ev::Quit), 4 => send(Ev::Mini(!open)), 6 => send(Ev::Wall(!wall::on())), 5 => send(if new.is_some() { Ev::Update } else { Ev::Check }), _ => {} }
     }
 }
 /// 依狀態畫出圓形圖示
@@ -203,6 +204,19 @@ fn create(t: &EventLoopWindowTarget<Ev>, ctx: &mut WebContext, url: &str, at: Op
     Ok(View { web, win })
 }
 
+/// 動態桌布：與主畫面共用設定，另開一個不能操作的視窗
+struct Wall { web: WebView, win: Window, spot: wall::Spot, seen: bool }
+fn paper(t: &EventLoopWindowTarget<Ev>, ctx: &mut WebContext, url: &str) -> Result<Wall, String> {
+    let s = wall::screen();
+    let win = WindowBuilder::new().with_title("NetWatch 動態桌布").with_decorations(false).with_resizable(false).with_focused(false).with_visible(false).with_skip_taskbar(true).with_background_color((2, 4, 12, 255))
+        .with_position(PhysicalPosition::new(s.left, s.top)).with_inner_size(PhysicalSize::new((s.right - s.left) as u32, (s.bottom - s.top) as u32)).build(t).map_err(|e| e.to_string())?;
+    let web = WebViewBuilder::new_with_web_context(ctx).with_background_color((2, 4, 12, 255)).with_url(format!("{url}?wall#overview")).with_focused(false)
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny).build(&win).map_err(|e| e.to_string())?;
+    let spot = wall::attach(win.hwnd() as _);
+    log!("動態桌布已開啟：{spot:?}");
+    Ok(Wall { web, win, spot, seen: true })
+}
+
 pub fn run(app: App, db: Db) -> Result<(), String> {
     let el = EventLoopBuilder::<Ev>::with_user_event().build();
     let _ = PROXY.set(el.create_proxy());
@@ -212,7 +226,7 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
     log!("NetWatch v{} 執行中：{url}", env!("CARGO_PKG_VERSION"));
     if let Some(h) = SHOW.get().copied() { std::thread::spawn(move || loop { if unsafe { WaitForSingleObject(h as _, INFINITE) } != 0 { return; } send(Ev::Show); }); }
 
-    engine.offer(Desk { mini: |on| send(Ev::Mini(on)), update: || send(Ev::Update), progress: selfup::view });
+    engine.offer(Desk { mini: |on| send(Ev::Mini(on)), full: |on| send(Ev::Full(on)), wall: |on| send(Ev::Wall(on)), update: || send(Ev::Update), progress: selfup::view });
     let ask: fn(mini::Ask) = |a| send(match a { mini::Ask::Main => Ev::Show, mini::Ask::Close => Ev::Mini(false) });
     if engine.db.get::<mini::Options>("mini").is_some_and(|x| x.0.on) { send(Ev::Mini(true)); }
     *crate::util::lock(&NEW) = engine.new_version();
@@ -223,6 +237,9 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
     }
     let mut ctx = WebContext::new(Some(app.home.join("data").join("webview")));
     let mut view: Option<View> = None;
+    let mut sheet: Option<Wall> = None;
+    if engine.db.get::<bool>("wall").is_some_and(|x| x.0) { send(Ev::Wall(true)); }
+    std::thread::spawn(|| loop { std::thread::sleep(std::time::Duration::from_secs(1)); if wall::on() { send(Ev::WallTick); } });
     el.run(move |ev, t, cf| {
         *cf = ControlFlow::Wait;
         match ev {
@@ -234,6 +251,7 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
                 }
                 if matches!(ev, Event::NewEvents(_)) { selfup::confirm(); }
             }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if sheet.as_ref().is_some_and(|w| w.win.id() == window_id) => {}
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 if let Some(v) = view.take() { remember(&engine, &v.win); }
                 if engine.db.get::<bool>("toldBackground").is_none() {
@@ -257,11 +275,25 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
                     _ => t.notify("已是最新版本", concat!("目前是 ", env!("CARGO_PKG_VERSION"), "。"), "good"),
                 } }
             }
-            Event::UserEvent(Ev::TaskbarCreated) => if let Some(t) = &tray { t.add(); },
+            Event::UserEvent(Ev::TaskbarCreated) => { if let Some(t) = &tray { t.add(); } if wall::on() { sheet = None; send(Ev::Wall(true)); } } // 桌面重新啟動後，原本的底層視窗已不存在
             Event::UserEvent(Ev::Mini(on)) => mini::set(&engine, on, ask),
+            Event::UserEvent(Ev::Full(on)) => if let Some(v) = &view { v.win.set_fullscreen(on.then_some(Fullscreen::Borderless(None))); let _ = v.web.focus(); },
+            Event::UserEvent(Ev::Wall(on)) => {
+                sheet = None;
+                if on { match paper(t, &mut ctx, &url) { Ok(w) => sheet = Some(w), Err(e) => { log!("無法開啟動態桌布：{e}"); if let Some(t) = &mut tray { t.notify("無法開啟動態桌布", &e, "warning"); } } } }
+                wall::ON.store(sheet.is_some(), std::sync::atomic::Ordering::SeqCst);
+                engine.db.set("wall", &sheet.is_some());
+            }
+            Event::UserEvent(Ev::WallTick) => if let Some(w) = &mut sheet {
+                let h = w.win.hwnd() as HWND;
+                wall::keep(h, w.spot);
+                let see = !wall::covered(h);
+                if see != w.seen { w.seen = see; let _ = w.web.set_visible(see); }
+            },
             Event::UserEvent(Ev::Folder) => open(&app.home.to_string_lossy()),
             Event::UserEvent(Ev::Quit) => {
                 if let Some(v) = view.take() { remember(&engine, &v.win); }
+                sheet = None;
                 tray = None;
                 engine.save();
                 *cf = ControlFlow::Exit;
@@ -271,7 +303,7 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
     })
 }
 fn remember(e: &Engine, w: &Window) {
-    if w.is_minimized() { return; }
+    if w.is_minimized() || w.fullscreen().is_some() { return; }
     let old = e.db.get::<Place>("window").map(|x| x.0);
     let place = if w.is_maximized() { old.map(|o| (o.0, o.1, o.2, o.3, true)).unwrap_or((0, 0, 0, 0, true)) } else { let (Ok(p), s) = (w.outer_position(), w.inner_size()) else { return }; (p.x, p.y, s.width, s.height, false) };
     e.db.set("window", &place);

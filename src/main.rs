@@ -30,6 +30,7 @@ mod traffic;
 mod udp;
 mod update;
 mod util;
+mod wall;
 mod webpage;
 
 use std::fs;

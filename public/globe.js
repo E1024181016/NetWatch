@@ -47,17 +47,23 @@ export class Globe {
     this.still = { matches: !motion };
     this.w = this.h = 0; this.slots = new Map(); this.widths = new Map(); this.sort();
     this.bind(); this.setStyle(style);
-    new ResizeObserver(([e]) => { this.w = e.contentRect.width; this.h = e.contentRect.height; this.dirty = true; }).observe(canvas);
+    new ResizeObserver(([e]) => { this.box = [e.contentRect.width, e.contentRect.height]; this.fit(); }).observe(canvas);
     let last = 0;
     const loop = t => {
       requestAnimationFrame(loop);
       // 操作中每次螢幕更新都重畫；閒置時最多約 60 幀，避免高更新率螢幕白白耗電
       const busy = this.dirty || this.anim || this.vel || this.zTo;
-      if (!busy && t - last < 12) return;
+      // 自轉時每一格都要重畫，約每秒 30 格已足夠
+      if (!busy && t - last < (this.auto || this.pace ? this.pace ?? 31 : 12)) return;
       this.frame(t, Math.min(50, t - last)); last = t;
     };
     requestAnimationFrame(loop);
   }
+  /** 全螢幕展示時把文字與線條一起放大；k 為放大倍率 */
+  fit() { if (!this.box) return; this.k = this.big ? Math.max(1, Math.min(2, this.box[1] / 880)) : 1; [this.w, this.h] = this.box.map(x => x / this.k); this.dirty = true; }
+  setBig(on) { this.big = on; this.auto = null; this.fit(); }
+  /** 自動轉動：turn 為每秒幾度；sway 為左右擺動的幅度 */
+  setAuto(a) { this.auto = a; }
   sort() {
     const rank = { plan: 0, dom: 1, ok: 2, partial: 3, cut: 4 };
     this.order = [...this.mine].sort((a, b) => (rank[this.status[a.id]] ?? 2) - (rank[this.status[b.id]] ?? 2));
@@ -236,7 +242,8 @@ export class Globe {
     for (let i = 0; i < N; i++) { if (PZ[i] <= 0) pen = false; else if (pen) g.lineTo(PX[i], PY[i]); else { g.moveTo(PX[i], PY[i]); pen = true; } }
   }
   drawStatic() {
-    const dpr = Math.min(2, devicePixelRatio || 1); if (!this.w || !this.h) return;
+    if (!this.w || !this.h) return; let dpr = Math.min(2, devicePixelRatio || 1) * (this.k ?? 1);
+    if (this.big) dpr = Math.min(dpr, Math.sqrt(4.2e6 / (this.w * this.h))); // 高解析度螢幕上避免每格重畫太多像素
     for (const c of [this.cv, this.layer]) { const W = Math.round(this.w * dpr), H = Math.round(this.h * dpr); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } }
     this.dpr = dpr; this.basis(); this.view = (this.view ?? 0) + 1;
     this.lod = 0; for (let i = 1; i < TOL.length; i++) if (TOL[i] * this.R * D < .9) this.lod = i;
@@ -402,6 +409,10 @@ export class Globe {
       this.lon = ((a.from[0] + a.d * s + 540) % 360) - 180; this.lat = a.from[1] + (a.to[1] - a.from[1]) * s; this.z = a.from[2] * (a.to[2] / a.from[2]) ** s;
       this.dirty = true; if (k >= 1) this.anim = null;
     }
+    if (this.auto && !this.anim && !this.vel && !this.still.matches) {
+      const a = this.auto; a.t = (a.t ?? 0) + dt; a.base ??= this.lon;
+      this.lon = ((a.base + (a.turn ? a.turn * a.t / 1000 : a.sway * Math.sin(a.t / 5000)) + 540) % 360 + 360) % 360 - 180; this.dirty = true;
+    }
     const moved = this.dirty; if (moved) { this.dirty = false; this.drawStatic(); }
     if ((this.still.matches && !moved && !this.repaint)) return;
     this.repaint = false;
@@ -490,6 +501,7 @@ export class Globe {
     return to ? { stop: to } : null;
   }
   pick(x, y) {
+    x /= this.k ?? 1; y /= this.k ?? 1;
     const near = (p, r) => p && p[2] > 0 && Math.hypot(p[0] - x, p[1] - y) < r;
     if (this.marks) { const m = this.marks.find(m => near(this.pr(m.v), 14)); return m ? { mark: m.key } : null; }
     if (this.route?.live) return this.pickLive(x, y);
@@ -514,7 +526,7 @@ export class Globe {
     const c = this.cv; let drag = null, trail = [], down = null, pinch = 0;
     const touches = new Map(), gap = () => { const [a, b] = touches.values(); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
     c.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); this.zoom(e.deltaY > 0 ? 1 / 1.18 : 1.18); }, { passive: false });
-    c.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; if (e.pointerType === 'touch') { touches.set(e.pointerId, down); if (touches.size === 2) { pinch = gap(); down = drag = null; return; } } drag = [e.clientX, e.clientY]; trail = [[e.timeStamp, ...drag]]; this.anim = this.vel = null; c.setPointerCapture(e.pointerId); this.set(null); this.onHover(null, e); });
+    c.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; if (e.pointerType === 'touch') { touches.set(e.pointerId, down); if (touches.size === 2) { pinch = gap(); down = drag = null; return; } } drag = [e.clientX, e.clientY]; trail = [[e.timeStamp, ...drag]]; this.anim = this.vel = this.auto = null; c.setPointerCapture(e.pointerId); this.set(null); this.onHover(null, e); });
     for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, e => {
       touches.delete(e.pointerId); if (touches.size < 2) pinch = 0;
       // 觸控沒有滑過的動作，改以輕點顯示說明
