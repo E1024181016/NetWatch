@@ -7,6 +7,7 @@ use crate::dnspath::{self, SiteState};
 use crate::probes::{self, Probe};
 use crate::routes::{self, Hop, HopInfo, RouteState, Segment};
 use crate::services::{self, Alert, Notice, Seen};
+use crate::settings::Settings;
 use crate::tables::{self as T, get};
 use crate::traffic::{self, Usage};
 use crate::util::{lock, now, par, secs, DAY};
@@ -18,14 +19,14 @@ use std::sync::{Arc, Mutex};
 
 mod lab;
 mod replay;
-
+mod reroute;
 
 pub enum Note { Event { level: String, title: String, detail: String }, Status { level: String, title: String },
     /// 有新版本；只通知一次
     Update { title: String, detail: String } }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct RouteRec { at: i64, ip: String, reached: bool, max: u8, hops: Vec<Hop>, segments: Vec<Segment>, state: RouteState }
+struct RouteRec { at: i64, ip: String, reached: bool, max: u8, hops: Vec<Hop>, segments: Vec<Segment>, state: RouteState, #[serde(default)] stable: Vec<Segment> }
 #[derive(Clone, Serialize, Deserialize)]
 struct DnsRec { at: i64, max: u8, reached: bool, segments: Vec<Segment>, site: SiteState }
 #[derive(Clone, Default)]
@@ -52,7 +53,7 @@ pub struct Glance { pub level: String, pub title: String, pub regions: Vec<(Stri
 pub struct Engine {
     /// 由電腦版的視窗程式處理的動作；其他平台不設定
     desk: std::sync::OnceLock<Desk>, mini_on: std::sync::atomic::AtomicBool,
-    pub cfg: Config, pub db: Db, targets: Vec<Target>, resolvers: Mutex<Arc<Vec<Resolver>>>, checkers: Vec<Resolver>,
+    pub cfg: Config, set: Mutex<Arc<Settings>>, pub db: Db, targets: Vec<Target>, resolvers: Mutex<Arc<Vec<Resolver>>>, checkers: Vec<Resolver>,
     m: Mutex<Mem>, notify: Box<dyn Fn(Note) + Send + Sync>,
     svc_want: Mutex<String>, svc_run: Mutex<()>, svc_cache: Mutex<HashMap<String, Value>>,
     lab: lab::Lab,
@@ -96,7 +97,8 @@ impl Engine {
         let checkers = cfg.dns.resolvers.iter().chain(&cfg.blocking.extra_resolvers).cloned().collect();
         let targets = cfg.regions.iter().flat_map(|r| r.targets.clone()).collect();
         let lab = lab::Lab::load(&db);
-        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, lab, db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
+        let set = Mutex::new(Arc::new(db.get("settings").map(|x| x.0).unwrap_or_default()));
+        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, set, lab, db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -106,25 +108,23 @@ impl Engine {
         let c = &self.cfg;
         self.repeat("基準值", 120, 120, |e| e.baselines());
         self.repeat("清理", 60, 6 * 3600, |e| e.db.prune(e.cfg.retention_days));
-        self.repeat("延遲", 0, c.probe_interval_sec, |e| e.probe_round());
+        self.repeat_by("延遲", 0, |e| e.set().probe(&e.cfg), |e| e.probe_round());
         self.repeat("DNS", 0, c.dns_interval_sec, |e| e.dns_round());
         self.repeat("IPv6", 8, 60, |e| e.v6_round());
         self.repeat("流量", 0, 10, |e| e.usage_round());
         if !c.services.is_empty() {
-            self.repeat("服務", 2, c.service_interval_sec, |e| e.service_round());
-            self.repeat("官方狀態", 3, 300, |e| { let o = services::fetch_official(&e.cfg.services); e.db.set("official", &o); lock(&e.m).official = o; e.view_services(false); });
+            self.repeat_by("服務", 2, |e| e.set().service(&e.cfg), |e| e.service_round());
+            self.repeat("官方狀態", 3, 300, |e| { let o = services::fetch_official(&e.services()); e.db.set("official", &o); lock(&e.m).official = o; e.view_services(false); });
         }
         if !c.blocking.platforms.is_empty() { self.repeat("封鎖檢查", 1, c.blocking.interval_sec, |e| e.block_round()); }
         // 清單約 12 MB，每天只抓一次；失敗時每小時重試
         self.repeat("封鎖清單", 15, 3600, |e| if !os::metered() && e.stale("blocklist", DAY) { e.refresh("blocklist", || { let r = blocking::fetch_list()?; e.db.set_blocklist(&r).map_err(|x| x.to_string())?; Ok(blocking::list_stats(&r, &e.cfg.blocking.platforms)) }); });
-        if c.route_interval_min > 0 {
-            self.repeat("路由", 6, 180, |e| e.route_round()); // 等端點位址解析完成
-            self.repeat("DNS 路徑", 6, 180, |e| e.dns_path_round());
-        }
+        self.repeat("路由", 6, 180, |e| e.route_round()); // 等端點位址解析完成
+        self.repeat("DNS 路徑", 6, 180, |e| e.dns_path_round());
         self.repeat("IODA", 4, 600, |e| { e.refresh("ioda", sources::fetch_ioda); });
         self.repeat("維修公告", 4, 1800, |e| { e.refresh("maintenance", sources::fetch_maintenance); });
         self.repeat("TPIX", 4, 300, |e| { e.refresh("tpix", traffic::fetch_tpix); });
-        if c.update_check { self.repeat("新版本", 20, 3600, |e| { if e.stale("update", DAY / 2) { e.check_update(); } }); }
+        self.repeat("新版本", 20, 3600, |e| if e.set().update(&e.cfg) { if e.stale("update", DAY / 2) { e.check_update(); } else { e.tell_update(); } });
         // 障礙定位需要海纜路線，因此先取得地圖
         self.repeat("海纜", 4, 1800, |e| { if e.stale("cables", 7 * DAY) { e.refresh("cables", sources::fetch_cables); } e.refresh_faults(); });
     }
@@ -137,15 +137,21 @@ impl Engine {
     pub fn check_update(&self) -> Option<String> {
         self.refresh("update", update::fetch);
         if let Some(e) = lock(&self.m).src.get("update").and_then(|s| s.error.clone()) { return Some(e); }
+        self.tell_update();
+        None
+    }
+    /// 勿擾時段內先不通知，之後再補
+    fn tell_update(&self) {
+        if !self.allows("update", "good") { return; }
         if let Some(v) = self.new_version() && self.db.get::<String>("toldUpdate").is_none_or(|x| x.0 != v) {
             self.db.set("toldUpdate", &v);
             log!("有新版本 {v}");
             (self.notify)(Note::Update { title: format!("NetWatch 有新版本 {v}"), detail: format!("目前是 {}。{}", env!("CARGO_PKG_VERSION"), if self.desk.get().is_some() { "點這則通知開啟 NetWatch，再按右上方的更新。" } else { "可到 GitHub 下載新版。" }) });
         }
-        None
     }
     /// 單次出錯只記錄，下一輪照常
-    fn repeat(self: &Arc<Self>, name: &'static str, delay: u64, every: u64, f: impl Fn(&Engine) + Send + 'static) {
+    fn repeat(self: &Arc<Self>, name: &'static str, delay: u64, every: u64, f: impl Fn(&Engine) + Send + 'static) { self.repeat_by(name, delay, move |_| every, f); }
+    fn repeat_by(self: &Arc<Self>, name: &'static str, delay: u64, every: impl Fn(&Engine) -> u64 + Send + 'static, f: impl Fn(&Engine) + Send + 'static) {
         let e = self.clone();
         std::thread::spawn(move || {
             os::pause(secs(delay));
@@ -153,7 +159,7 @@ impl Engine {
                 os::wait_active();
                 if !os::online() { os::pause(secs(3)); continue; }
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&e))).is_err() { log!("排程「{name}」發生錯誤，下一輪重試"); }
-                os::pause(secs(every));
+                os::pause(secs(every(&e)));
             }
         });
     }
@@ -196,16 +202,41 @@ impl Engine {
         self.baselines();
     }
 
-    fn emit(&self, level: &str, title: &str, detail: &str) {
+    // ---------- 設定 ----------
+    fn set(&self) -> Arc<Settings> { lock(&self.set).clone() }
+    fn services(&self) -> Vec<crate::config::Service> { let s = self.set(); self.cfg.services.iter().filter(|x| !s.svc_off.contains(&x.id)).cloned().collect() }
+    /// 回顧歷史紀錄時採用的量測間隔（毫秒）
+    fn past_probe(&self) -> i64 { let s = self.set(); s.probe(&self.cfg).max(s.slow[0]) as i64 * 1000 }
+    fn past_service(&self) -> i64 { let s = self.set(); s.service(&self.cfg).max(s.slow[1]) as i64 * 1000 }
+    pub fn settings(&self) -> Value { let mut v = self.set().view(&self.cfg); v["mobile"] = json!(os::MOBILE); v }
+    pub fn change(&self, key: &str, value: &str) -> Result<Value, &'static str> {
+        { let mut g = lock(&self.set); let mut s = (**g).clone(); s.set(&self.cfg, key, value)?; self.db.set("settings", &s); *g = Arc::new(s); }
+        if key.starts_with("svc:") { self.view_services(false); }
+        Ok(self.settings())
+    }
+    fn allows(&self, kind: &str, level: &str) -> bool { use chrono::Timelike; let t = chrono::Local::now(); self.set().allows(kind, level, t.hour() * 60 + t.minute()) }
+    /// 不受通知規則限制的測試通知；回傳 webhook 的結果，沒有設定時為 None
+    pub fn test_note(&self) -> Option<Result<(), String>> {
+        let (title, detail) = ("NetWatch 測試通知", "看到這則訊息代表通知設定正常。");
+        (self.notify)(Note::Event { level: "good".into(), title: title.into(), detail: detail.into() });
+        let s = self.set();
+        Some(s.webhook(&self.cfg)).filter(|u| !u.is_empty()).map(|u| Self::hook(u, title, detail))
+    }
+    fn hook(u: &str, title: &str, detail: &str) -> Result<(), String> { let t = format!("{title}\n{detail}"); crate::util::post_json(u, &json!({ "content": t, "text": t })) }
+
+    /// 一律記錄；是否通知依類別與勿擾時段決定
+    fn emit(&self, kind: &str, level: &str, title: &str, detail: &str) {
         self.db.event(level, title, detail);
         log!("[{level}] {title} {detail}");
+        if !self.allows(kind, level) { return; }
         (self.notify)(Note::Event { level: level.into(), title: title.into(), detail: detail.into() });
-        if !self.cfg.webhook_url.is_empty() {
-            let (u, body) = (self.cfg.webhook_url.clone(), format!("{title}\n{detail}"));
-            std::thread::spawn(move || if let Err(e) = crate::util::post_json(&u, &json!({ "content": body, "text": body })) { log!("webhook 失敗：{e}") });
+        let s = self.set();
+        if !s.webhook(&self.cfg).is_empty() {
+            let (u, title, detail) = (s.webhook(&self.cfg).to_string(), title.to_string(), detail.to_string());
+            std::thread::spawn(move || if let Err(e) = Self::hook(&u, &title, &detail) { log!("webhook 失敗：{e}") });
         }
     }
-    fn emit_all(&self, alerts: Vec<Alert>) { for (l, t, d) in alerts { self.emit(l, &t, &d); } }
+    fn emit_all(&self, kind: &str, alerts: Vec<Alert>) { for (l, t, d) in alerts { self.emit(kind, l, &t, &d); } }
 
     // ---------- 探測 ----------
     fn target_ip(&self, t: &Target) -> Option<String> {
@@ -268,7 +299,7 @@ impl Engine {
     fn evaluate(&self) {
         // 只看最近的資料，避免重啟後拿停機前的結果來判斷
         let list = self.resolvers();
-        let (since, dsince) = (now() - self.cfg.probe_interval_sec as i64 * 12_000, now() - self.cfg.dns_interval_sec as i64 * 6_000);
+        let (since, dsince) = (now() - self.set().probe(&self.cfg) as i64 * 12_000, now() - self.cfg.dns_interval_sec as i64 * 6_000);
         let mut m = lock(&self.m);
         let zero = Baseline::default();
         let regions: Vec<_> = self.cfg.regions.iter().map(|r| {
@@ -305,7 +336,7 @@ impl Engine {
         m.pending = None;
         self.db.set("last", &m.last);
         drop(m);
-        if tell { self.emit(v.level, &v.title, &if after { format!("已連續 {} 分鐘正常。{}", an::SETTLE / 60_000, v.detail) } else { v.detail }); }
+        if tell { self.emit("net", v.level, &v.title, &if after { format!("已連續 {} 分鐘正常。{}", an::SETTLE / 60_000, v.detail) } else { v.detail }); }
     }
 
     // ---------- 路由 ----------
@@ -338,7 +369,8 @@ impl Engine {
     }
     fn route_round(&self) {
         let net = self.db.net();
-        let every = self.cfg.route_interval_min * 60_000;
+        let every = self.set().route(&self.cfg) * 60_000;
+        if every <= 0 { return; }
         let home: HashSet<&str> = self.cfg.regions.iter().filter(|r| r.domestic).map(|r| r.id.as_str()).collect();
         let intl: Vec<&Target> = self.targets.iter().filter(|t| !home.contains(t.region.as_str())).collect();
         let mut changed = vec![];
@@ -348,8 +380,9 @@ impl Engine {
             let Some(ip) = ip.filter(|_| old.as_ref().is_none_or(|o| o.state.pending.is_some() || now() - o.at >= every)) else { continue };
             let Some(p) = self.trace_path(&ip, old.as_ref().map_or(30, |o| o.max), None, 2) else { continue }; // 斷線中，沒有可比對的路徑
             if self.db.net() != net { return; }
-            let (state, change) = routes::update_route(old.as_ref().map(|o| &o.state), &p.sig, now());
-            lock(&self.m).routes.insert(t.id.clone(), RouteRec { at: now(), ip, reached: p.reached, max: p.max, hops: p.hops, segments: p.segments, state });
+            let (mut state, change) = routes::update_route(old.as_ref().map(|o| &o.state), &p.sig, now());
+            let stable = reroute::track(old.as_ref(), &mut state, change.is_some(), &p.segments);
+            lock(&self.m).routes.insert(t.id.clone(), RouteRec { at: now(), ip, reached: p.reached, max: p.max, hops: p.hops, segments: p.segments, state, stable });
             if let Some(c) = change { changed.push((*t, c)); }
         }
         { let mut m = lock(&self.m); m.routes.retain(|id, _| intl.iter().any(|t| &t.id == id)); self.db.set(&self.db.key("routes"), &m.routes); self.db.set("hops", &m.hops); }
@@ -357,7 +390,7 @@ impl Engine {
         let name = |t: &Target| format!("{}（{}）", self.cfg.regions.iter().find(|r| r.id == t.region).map_or("", |r| &r.name), t.name);
         let title = if changed.len() == 1 { format!("往{}的路由改變", name(changed[0].0)) } else { format!("{} 個海外端點的路由改變", changed.len()) };
         let detail = changed.iter().map(|(t, c)| format!("{}原本 {}；現在 {}", if changed.len() > 1 { format!("{}：", t.name) } else { String::new() }, routes::describe(&c.from), routes::describe(&c.to))).collect::<Vec<_>>().join("。") + "。";
-        self.emit("warning", &title, &detail);
+        self.emit("route", "warning", &title, &detail);
     }
 
     // ---------- 對外 DNS 的機房與路徑 ----------
@@ -369,7 +402,8 @@ impl Engine {
     }
     fn dns_path_round(&self) {
         let net = self.db.net();
-        let every = self.cfg.route_interval_min * 60_000;
+        let every = self.set().route(&self.cfg) * 60_000;
+        if every <= 0 { return; }
         for r in &self.ext_dns() {
             let old = lock(&self.m).dns_paths.get(&r.id).cloned();
             let Some(ip) = self.resolver_ip(r).filter(|i| !i.contains(':') && old.as_ref().is_none_or(|o| o.site.pending.is_some() || now() - o.at >= every)) else { continue };
@@ -380,7 +414,7 @@ impl Engine {
             { let mut m = lock(&self.m); m.dns_paths.insert(r.id.clone(), DnsRec { at: now(), max: p.max, reached: p.reached, segments: p.segments, site }); self.db.set(&self.db.key("dnsPaths"), &m.dns_paths); }
             if let Some((a, b)) = change {
                 let (n, home) = (|s: &dnspath::Site| s.place().name().unwrap_or_default(), b.cc.as_deref() == Some("tw"));
-                self.emit(if home { "good" } else { "warning" }, &format!("{} DNS 改由{}的機房服務", r.name, n(&b)), &format!("原本在{}。{}", n(&a), if home { "查詢不必再出國。" } else { "查詢會經過國際線路，回應可能變慢。" }));
+                self.emit("dns", if home { "good" } else { "warning" }, &format!("{} DNS 改由{}的機房服務", r.name, n(&b)), &format!("原本在{}。{}", n(&a), if home { "查詢不必再出國。" } else { "查詢會經過國際線路，回應可能變慢。" }));
             }
         }
         let keep: HashSet<String> = self.ext_dns().into_iter().map(|r| r.id).collect();
@@ -396,9 +430,10 @@ impl Engine {
     // ---------- 常用服務 ----------
     fn view_services(&self, alert: bool) {
         let (t, official) = (now(), lock(&self.m).official.clone());
-        let since = t - (self.cfg.service_interval_sec as i64 * 12_000).max(if os::MOBILE { 3_600_000 } else { 0 }); // 手機在背景每 15 分鐘才查一次
+        let since = t - (self.set().service(&self.cfg) as i64 * 12_000).max(if os::MOBILE { 3_600_000 } else { 0 }); // 手機在背景每 15 分鐘才查一次
         let (mut view, mut seen) = (vec![], vec![]);
-        for s in &self.cfg.services {
+        let list = self.services();
+        for s in &list {
             let rows = self.db.recent_svc(&s.id, since);
             let probe = services::evaluate_service(&rows, &self.db.svc_baseline(&s.id));
             let o = s.official.as_ref().and_then(|_| official.get(&s.id)).filter(|o| t - o.at < 1_800_000).cloned();
@@ -414,13 +449,14 @@ impl Engine {
         let (alerts, next) = services::diff_alerts(&m.svc_alerts, &seen);
         if next != m.svc_alerts { self.db.set("svcAlerts", &next); m.svc_alerts = next; }
         drop(m);
-        self.emit_all(alerts);
+        self.emit_all("svc", alerts);
     }
     fn service_round(&self) {
         if self.quiet() { return; }
         let (t0, net, mut rows) = (now(), self.db.net(), vec![]);
         // 分批進行，避免同時建立大量連線而干擾延遲量測
-        for b in self.cfg.services.chunks(7) { rows.extend(par(b, |s| (s.id.as_str(), services::visit(&s.host, s.path.as_deref().unwrap_or("/"), secs(8), false).row))); }
+        let list = self.services();
+        for b in list.chunks(7) { rows.extend(par(b, |s| (s.id.as_str(), services::visit(&s.host, s.path.as_deref().unwrap_or("/"), secs(8), false).row))); }
         if now() - t0 > 90_000 || self.db.net() != net || self.quiet() { return; }
         self.db.add_svc(t0, &rows);
         self.view_services(true);
@@ -496,7 +532,7 @@ impl Engine {
         if next != m.blocks { self.db.set("blocks", &next); m.blocks = next; }
         m.block_view = json!({ "at": now(), "platforms": round.iter().map(|c| { let b = m.blocks.get(&c.p.domain); json!({ "name": c.p.name, "domain": c.p.domain, "icon": logo(c.p.icon.as_deref()), "by": c.by, "answered": c.answered, "total": c.total, "since": b.map(|b| b.since), "state": if b.is_some() { "down" } else if c.answered > 0 { "ok" } else { "learning" } }) }).collect::<Vec<_>>() });
         drop(m);
-        self.emit_all(alerts);
+        self.emit_all("block", alerts);
     }
     pub fn check_domain(&self, d: &str) -> Value {
         let rows = blocking::check_domain(d, &self.checkers, &blocking::ask);
@@ -532,9 +568,9 @@ impl Engine {
         });
         let Some((Some(prev), next)) = got else { return };
         let (added, removed, changed) = sources::diff_faults(arr(&prev["faults"]), arr(&next["faults"]));
-        for f in added { self.emit("serious", &format!("新增海纜障礙：{}", st(f, "name")), &format!("{} {}。預計修復：{}", st(f, "since"), st(f, "detail"), st(f, "etaText"))); }
-        for f in removed { self.emit("good", &format!("海纜障礙已自官方清單移除：{}", st(f, "name")), &format!("{} {}", st(f, "since"), st(f, "detail"))); }
-        for (f, was) in changed { self.emit("warning", &format!("預計修復日期變更：{}", st(f, "name")), &format!("{was} 改為 {}（{}）", st(f, "etaText"), st(f, "detail"))); }
+        for f in added { self.emit("cable", "serious", &format!("新增海纜障礙：{}", st(f, "name")), &format!("{} {}。預計修復：{}", st(f, "since"), st(f, "detail"), st(f, "etaText"))); }
+        for f in removed { self.emit("cable", "good", &format!("海纜障礙已自官方清單移除：{}", st(f, "name")), &format!("{} {}", st(f, "since"), st(f, "detail"))); }
+        for (f, was) in changed { self.emit("cable", "warning", &format!("預計修復日期變更：{}", st(f, "name")), &format!("{was} 改為 {}（{}）", st(f, "etaText"), st(f, "detail"))); }
     }
 
     // ---------- 給畫面的資料 ----------
@@ -586,7 +622,7 @@ impl Engine {
         let mut blocking = m.block_view.clone();
         (blocking["list"], blocking["listSrc"]) = (json!(data("blocklist")), src("blocklist"));
         for (k, v) in [
-            ("version", json!(env!("CARGO_PKG_VERSION"))), ("now", json!(now())), ("interval", json!(self.cfg.probe_interval_sec)), ("events", json!(events)),
+            ("version", json!(env!("CARGO_PKG_VERSION"))), ("now", json!(now())), ("interval", json!(self.set().probe(&self.cfg))), ("events", json!(events)),
             ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
             ("traffic", json!({ "tpix": tp, "tpixError": tpix.and_then(|s| s.error.as_ref()), "pc": pc })), ("services", json!(m.svc_view)), ("localFault", json!(m.local_fault)), ("cables", json!(cables)),
             ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
@@ -595,7 +631,7 @@ impl Engine {
     }
     pub fn history(&self, hours: i64) -> Value {
         let h = hours.clamp(1, 720);
-        let (bucket, since) = ((self.cfg.probe_interval_sec as i64 * 1000).max(h * 20_000), now() - h * 3_600_000);
+        let (bucket, since) = (self.past_probe().max(h * 20_000), now() - h * 3_600_000);
         json!({ "since": since, "bucket": bucket, "series": self.targets.iter().map(|t| &t.id).chain(self.mine().iter().map(|t| &t.id)).map(|id| (id.clone(), Value::Array(self.db.history(id, since, bucket)))).collect::<serde_json::Map<_, _>>() })
     }
     pub fn map(&self) -> Value {

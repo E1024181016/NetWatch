@@ -163,7 +163,9 @@ pub fn summarize(hops: &[Hop]) -> (Vec<Segment>, Vec<String>) {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pending { pub sig: Vec<String>, pub novel: Vec<String>, pub at: i64 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Change { pub at: i64, pub from: Vec<String>, pub to: Vec<String> }
+pub struct Change { pub at: i64, pub from: Vec<String>, pub to: Vec<String>,
+    /// 首次發現的時間與前後路徑；2.10.0 以前的紀錄沒有
+    #[serde(default)] pub first: i64, #[serde(default)] pub before: Vec<Segment>, #[serde(default)] pub after: Vec<Segment> }
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct RouteState { pub known: Vec<String>, pub rounds: i64, pub pending: Option<Pending>, pub since: i64, pub changes: Vec<Change>, pub multi: bool }
 const LEARN: i64 = 3;
@@ -184,7 +186,7 @@ pub fn update_route(prev: Option<&RouteState>, sig: &[String], now: i64) -> (Rou
     let to = merge(&p.sig);
     if st.known.iter().all(|x| to.contains(x)) { st.known = merge(&st.known); return (st, None); }
     if st.changes.iter().filter(|c| now - c.at < DAY).count() >= 3 { st.known = merge(&st.known); st.multi = true; return (st, None); }
-    let c = Change { at: now, from: std::mem::replace(&mut st.known, to.clone()), to };
+    let c = Change { at: now, from: std::mem::replace(&mut st.known, to.clone()), to, first: p.at, before: vec![], after: vec![] };
     st.changes.insert(0, c.clone());
     st.changes.truncate(20);
     st.since = now;

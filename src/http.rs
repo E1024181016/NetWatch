@@ -19,6 +19,7 @@ pub fn err(code: u16, e: &str) -> Reply { json_out(code, &json!({ "error": e }))
 const BUSY: &str = "目前無法開始：另一項檢測還在進行，或沒有網路";
 static CHECKING: AtomicI32 = AtomicI32::new(0);
 static TRACING: AtomicBool = AtomicBool::new(false);
+static TESTING: AtomicBool = AtomicBool::new(false);
 struct Done<F: Fn()>(F);
 impl<F: Fn()> Drop for Done<F> { fn drop(&mut self) { (self.0)() } }
 
@@ -30,6 +31,14 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
         (false, "/api/history") => json_out(200, &e.history(q("hours").and_then(|h| h.parse().ok()).unwrap_or(6))),
         (false, "/api/events") => json_out(200, &e.events(q("before").and_then(|b| b.parse().ok()).unwrap_or(i64::MAX))),
         (false, "/api/replay") => q("id").and_then(|i| e.replay(i.parse().ok()?)).map_or_else(|| err(404, "找不到這個事件"), |v| json_out(200, &v)),
+        (false, "/api/routechange") => q("id").and_then(|i| e.route_change(&i, q("at")?.parse().ok()?)).map_or_else(|| err(404, "找不到這次路由改變的紀錄"), |v| json_out(200, &v)),
+        (false, "/api/settings") => json_out(200, &e.settings()),
+        (true, "/api/settings") => e.change(&q("key").unwrap_or_default(), &q("value").unwrap_or_default()).map_or_else(|x| err(400, x), |v| json_out(200, &v)),
+        (true, "/api/settings/test") => {
+            if TESTING.swap(true, Ordering::SeqCst) { return err(429, "測試通知傳送中，請稍候"); }
+            let _d = Done(|| TESTING.store(false, Ordering::SeqCst));
+            json_out(200, &match e.test_note() { None => json!({ "webhook": null }), Some(Ok(())) => json!({ "webhook": true }), Some(Err(x)) => json!({ "webhook": false, "error": x }) })
+        }
         (false, "/api/map") => json_out(200, &e.map()),
         (true, "/api/dnscheck") => {
             let Some(d) = blocking::clean_domain(&q("domain").unwrap_or_default()) else { return err(400, "請輸入正確的網域，例如 example.com") };

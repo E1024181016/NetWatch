@@ -161,14 +161,15 @@ function renderSpecs() {
 $('#specs').addEventListener('click', e => { const b = e.target.closest('[data-cable]'); if (!b) return; pickedCable = pickedCable === b.dataset.cable ? null : b.dataset.cable; renderSpecs(); drawRoute(false); });
 
 // ---------- 分頁 ----------
-const PAGES = ['overview', 'services', 'latency', 'dns', 'stats', 'lab', 'events'];
+const PAGES = ['overview', 'services', 'latency', 'dns', 'stats', 'lab', 'events', 'settings'];
 const page = () => { const p = location.hash.slice(1); return PAGES.includes(p) ? p : 'overview'; };
 function showPage() {
   const p = page(); hideTip();
   for (const el of document.querySelectorAll('[data-page]')) el.hidden = el.dataset.page !== p;
   for (const a of document.querySelectorAll('#nav a')) a.hash === '#' + p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   scrollTo(0, 0); if (state) renderNav();
-  if (p === 'stats') loadStats(); if (p === 'lab') loadLab();
+  if (p === 'stats') loadStats(); if (p === 'lab') loadLab(); if (p === 'settings') loadSettings();
+  p === 'settings' ? $('#cog').setAttribute('aria-current', 'page') : $('#cog').removeAttribute('aria-current');
 }
 addEventListener('hashchange', showPage);
 const isBad = x => x.state === 'down' || x.state === 'degraded';
@@ -223,18 +224,19 @@ function cableHtml(c, open, city) {
   const sg = city && pickedSeg && segment(pickedSeg, c.via, city);
   return `<span class="cb"><strong>可能的海纜（台灣到${to}）</strong>${city ? '<span class="muted">　點選可單獨顯示</span>' : ''}<br>${c.ok.map(id => chip(id)).join('') || '沒有未斷纜的直達系統'}${c.cut.length ? `<br><strong>斷纜中，可能性低</strong><br>${c.cut.map(id => chip(id, ' down')).join('')}` : ''}${sg ? `<br><strong>${esc(state.cables.find(q => q.id === pickedSeg)?.name)}</strong>：台灣到${to}這段約 ${sg.km.toLocaleString()} 公里，光在海纜中來回至少 ${Math.round(sg.km / 100)} ms` : ''}<br><span class="muted">${c.basis === 'trace' ? '依路由看到的第一個境外地點推估' : c.basis === 'site' ? '依 DNS 回報的機房位置推估' : '路由沒有看到境外節點，以目的地推估'}，無法確認實際走哪一條。</span></span>`;
 }
-let picked = null, pickedSeg = null, pickedDns = null, side = 'faults', svcSel = null, svcRes = null, svcErr = null, svcReq = 0, pickedCable = null, dnsRes = null, dnsErr = null, dnsReq = 0;
+let cmp = null, cmpHtml = '', picked = null, pickedSeg = null, pickedDns = null, side = 'faults', svcSel = null, svcRes = null, svcErr = null, svcReq = 0, pickedCable = null, dnsRes = null, dnsErr = null, dnsReq = 0;
 const DAY = 864e5;
 function renderRoutes() {
+  if (cmp) return renderCompare();
   const box = $('#routes'), focus = document.activeElement?.dataset?.route, top = box.scrollTop, rs = state.routes ?? {};
   const n = Object.keys(rs).length, total = state.regions.filter(r => !r.domestic).reduce((s, r) => s + r.targets.length, 0);
-  box.innerHTML = `<h2>到海外的實際路徑</h2><p class="note">${n < total ? `首次追蹤中，已完成 ${n}／${total}。` : ''}點選路徑可在地球儀上顯示。城市由路由器主機名稱推測，未回應的節點不會列出。</p>${state.regions.filter(r => !r.domestic).map(r => {
+  box.innerHTML = `<h2>到海外的實際路徑</h2><p class="note">${n < total ? `首次追蹤中，已完成 ${n}／${total}。` : ''}點選路徑可在地球儀上顯示。城市由路由器主機名稱推測，未回應的節點不會列出。</p>${recentHtml()}${state.regions.filter(r => !r.domestic).map(r => {
     const items = r.targets.filter(t => rs[t.id]);
     return items.length ? `<p class="sub">${esc(r.name)}</p>${items.map(t => {
       const x = rs[t.id], c = x.changes[0], abroad = x.segments.some(s => s.places.some(p => p.cc !== 'tw'));
       return `<button class="route" data-route="${t.id}" aria-pressed="${picked === t.id}"><span class="row"><strong class="wl">${logo(t)}${esc(t.name)}</strong><span class="muted">${x.pending ? '疑似改道，複查中' : x.multi ? '多重路徑' : c && Date.now() - c.at < DAY ? `${when(c.at)} 改道` : ''}</span></span>
         <span class="segs" style="display:block">${segHtml(x.segments)}${abroad || x.segments.length > 1 ? '' : '<i>→</i><span class="muted">之後的節點不回應</span>'}</span>
-        ${c && Date.now() - c.at < 7 * DAY ? `<span class="chg" style="display:block">原本 ${esc(c.from)}<br>現在 ${esc(c.to)}</span>` : ''}${picked === t.id ? '' : cableHtml(x.cables)}</button>${picked === t.id ? `<div class="detail">${cableHtml(x.cables, true, legTo(x, t, r).at)}</div>` : ''}`;
+        ${c && Date.now() - c.at < 7 * DAY ? `<span class="chg" style="display:block">原本 ${esc(c.from)}<br>現在 ${esc(c.to)}</span>` : ''}${picked === t.id ? '' : cableHtml(x.cables)}</button>${picked === t.id ? `<div class="detail">${cableHtml(x.cables, true, legTo(x, t, r).at)}${x.changes.length ? `<p class="sub">改道紀錄</p>${x.changes.map(c => cmpBtn(t.id, c.at, when(c.at))).join('')}` : ''}</div>` : ''}`;
     }).join('')}` : '';
   }).join('')}`;
   box.scrollTop = top; if (focus) box.querySelector(`[data-route="${focus}"]`)?.focus();
@@ -246,17 +248,66 @@ function drawRoute(fly) {
   globe.showCables(!['dnsmap', 'svcpath'].includes(side));
   if (side === 'svcpath') return drawSvc(fly);
   if (side === 'dnsmap') return drawDns(fly);
+  if (side === 'routes' && cmp) return drawCompare(fly);
   const x = side === 'routes' && picked && state.routes?.[picked];
   if (!x) return globe.setRoutes(null);
-  const r = state.regions.find(q => q.targets.some(t => t.id === picked)), own = r.targets.find(t => t.id === picked), dest = cityOf(own, r), pts = [{ name: '台灣', at: NODE_AT.tw }];
-  for (const p of x.segments.flatMap(s => s.places)) if (p.at && p.cc !== 'tw' && p.name !== pts.at(-1).name) pts.push({ name: p.name, at: p.at });
-  // 沒有量到端點所在城市時，最後一段是推估
-  const l = pts.at(-1).at; if (pts.length === 1 || Math.hypot(dest.at[0] - l[0], dest.at[1] - l[1]) > 2) pts.push({ ...dest, dash: true });
+  const r = state.regions.find(q => q.targets.some(t => t.id === picked)), own = r.targets.find(t => t.id === picked), pts = pathPts(x.segments, own, r);
   if (own.icon) pts[pts.length - 1] = { ...pts.at(-1), icons: [own.icon] };
   const leg = legTo(x, own, r), cutIds = new Set(x.cables.cut);
   const segs = [...x.cables.ok, ...x.cables.cut].filter(id => !pickedSeg || id === pickedSeg).map(id => ({ id, cut: cutIds.has(id), path: segment(id, x.cables.via, leg.at)?.path })).filter(s => s.path);
   if (segs.length) pts[1] = { ...pts[1], skip: true };
   globe.setRoutes([pts], fly, segs);
+}
+function pathPts(segments, own, r) {
+  const dest = cityOf(own, r), pts = [{ name: '台灣', at: NODE_AT.tw }];
+  for (const p of segments.flatMap(s => s.places)) if (p.at && p.cc !== 'tw' && p.name !== pts.at(-1).name) pts.push({ name: p.name, at: p.at });
+  // 沒有量到端點所在城市時，最後一段是推估
+  const l = pts.at(-1).at; if (pts.length === 1 || Math.hypot(dest.at[0] - l[0], dest.at[1] - l[1]) > 2) pts.push({ ...dest, dash: true });
+  return pts;
+}
+// ---------- 改道前後比較 ----------
+/** 中文接英文時補空格 */
+const pad = s => (/^[\x21-\x7e]/.test(s) ? ' ' : '') + s;
+const WAS = '#ffa94d', NOW = '#c48cff';
+const cmpBtn = (id, at, label) => `<button class="cmpb" data-cmp="${id}" data-at="${at}"><span>${esc(label)}</span><b>比較</b></button>`;
+/** 各端點最近 7 天的改道，新的在前 */
+function recentHtml() {
+  const xs = state.regions.flatMap(r => r.targets.flatMap(t => (state.routes?.[t.id]?.changes ?? []).map(c => ({ id: t.id, at: c.at, name: t.name })))).filter(c => state.now - c.at < 7 * DAY).sort((a, b) => b.at - a.at);
+  return xs.length ? `<div class="recent"><p class="sub">最近 7 天改道 ${xs.length} 次</p>${xs.slice(0, 3).map(c => cmpBtn(c.id, c.at, `${when(c.at)} ${c.name}`)).join('')}${xs.length > 3 ? '<p class="note">更早的紀錄請點選下方的路徑查看。</p>' : ''}</div>` : '';
+}
+async function openCompare(id, at) {
+  picked = id; pickedSeg = null; cmp = { id, at }; cmpHtml = '';
+  setSide('routes'); if (page() !== 'overview') location.hash = 'overview';
+  renderCompare();
+  const mine = cmp;
+  try { const r = await api(`/api/routechange?id=${encodeURIComponent(id)}&at=${at}`); if (cmp !== mine) return; cmp.data = r; } catch (x) { if (cmp !== mine) return; cmp.error = x.message; }
+  renderCompare(); drawRoute(true);
+  if (innerWidth <= 960) $('.mapsec').scrollIntoView({ block: 'start' });
+}
+function closeCompare() { cmp = null; cmpHtml = ''; $('#cmplegend').hidden = true; $('#maplegend').hidden = false; renderRoutes(); drawRoute(true); }
+function renderCompare() {
+  const d = cmp.data, show = side === 'routes'; $('#cmplegend').hidden = !show || !d?.full; $('#maplegend').hidden = show;
+  const pc = x => x >= .005 ? `丟包 ${(x * 100).toFixed(x < .1 ? 1 : 0)}%` : '沒有丟包';
+  const side2 = (x, cls, label, odd) => `<div class="cmps ${cls}"><strong>${label}</strong><span class="segs">${x.segments.length ? segHtml(x.segments) : esc(x.text)}</span>${odd.length ? `<span class="chips">${odd.map(o => `<span class="chip">${esc(o)}</span>`).join('')}</span>` : ''}<span class="q">${x.quality.n && x.quality.ms != null ? `<b>${ms(x.quality.ms)}</b> ${pc(x.quality.loss)}<br><span class="muted">${when(x.quality.from)} 到 ${when(x.quality.to)}，${x.quality.n} 次量測</span>` : '<span class="muted">這段時間沒有量測紀錄</span>'}</span></div>`;
+  let html = '<button class="lnk" data-cmpx>返回路由清單</button>';
+  if (cmp.error) html += `<p class="err">${esc(cmp.error)}</p>`; else if (!d) html += '<p class="step">正在整理改道前後的紀錄…</p>';
+  else {
+    const a = d.before.quality, b = d.after.quality, both = a.n >= 10 && b.n >= 10 && a.ms != null && b.ms != null, diff = both ? b.ms - a.ms : 0, same = Math.abs(diff) < Math.max(3, a.ms * .05);
+    const loss = both ? b.loss - a.loss : 0, all = (o, k) => [...o.orgs, ...o.places], word = [[d.gone, '不再經過'], [d.came, '改為經過']].filter(x => all(x[0]).length).map(x => `${x[1]}${pad(all(x[0]).join('、'))}`).join('，');
+    html += `<h2>往${esc(d.region)}（${esc(d.name)}）</h2><p class="note">${when(d.at)} 確認改道${d.current ? '，目前仍走這條' : '，之後又改道過'}</p>
+      <p class="cmpsum">${icon(!both ? 'learning' : loss >= .02 || (diff > 0 && !same) ? 'warning' : 'good')}<span>${word ? `${esc(word)}。` : ''}${!both ? '改道前後的量測不足，無法比較延遲。' : same ? `延遲差不多（${ms(a.ms)} 與 ${ms(b.ms)}）。` : `延遲${diff > 0 ? '增加' : '減少'}約 ${ms(Math.abs(diff))}。`}${loss >= .02 ? `丟包增加 ${(loss * 100).toFixed(0)} 個百分點。` : loss <= -.02 ? `丟包減少 ${(-loss * 100).toFixed(0)} 個百分點。` : ''}</span></p>
+      ${side2(d.before, 'was', '改變前', all(d.gone))}${side2(d.after, 'now', '改變後', all(d.came))}
+      <p class="note">${d.full ? '' : '這筆是 2.10.0 以前的紀錄，只有電信商與國家，無法在地球上畫出完整路徑。'}標籤是只出現在這一側的電信商或國家。延遲取前後各最多 6 小時的中位數，也會受尖峰時段影響，不一定都是改道造成。</p>`;
+    const more = (state.routes?.[cmp.id]?.changes ?? []).filter(c => c.at !== cmp.at);
+    if (more.length) html += `<p class="sub">這個端點的其他改道</p>${more.map(c => cmpBtn(cmp.id, c.at, when(c.at))).join('')}`;
+  }
+  if (html !== cmpHtml) $('#routes').innerHTML = cmpHtml = html;
+}
+function drawCompare(fly) {
+  const d = cmp.data; if (!d?.full) return globe.setRoutes(null);
+  const r = state.regions.find(q => q.targets.some(t => t.id === cmp.id)), own = r.targets.find(t => t.id === cmp.id);
+  const make = (x, tone, lift) => { const p = pathPts(x.segments, own, r); p[0] = { ...p[0], tone, lift }; if (own.icon) p[p.length - 1] = { ...p.at(-1), icons: [own.icon] }; return p; };
+  globe.setRoutes([make(d.before, WAS, 1.9), make(d.after, NOW, 1)], fly);
 }
 const CITY_AT = { 東京: [139.7, 35.7], 首爾: [127, 37.5], 香港: [114.2, 22.3], 上海: [121.5, 31.2], 深圳: [114.1, 22.6], 新加坡: [103.8, 1.35], 奧勒岡: [-119.7, 45.8], 洛杉磯: [-118.2, 34], 雪梨: [151.2, -33.9], 法蘭克福: [8.7, 50.1] };
 /** 端點名稱結尾是城市，例如「AWS 東京」；認不出來時用區域代表位置 */
@@ -270,6 +321,8 @@ function segment(id, region, city) {
   return segCache.get(k);
 }
 $('#routes').addEventListener('click', e => {
+  if (e.target.closest('[data-cmpx]')) return closeCompare();
+  const m = e.target.closest('[data-cmp]'); if (m) return openCompare(m.dataset.cmp, +m.dataset.at);
   const g = e.target.closest('[data-seg]');
   if (g) { pickedSeg = pickedSeg === g.dataset.seg ? null : g.dataset.seg; renderRoutes(); return drawRoute(true); }
   const b = e.target.closest('[data-route]'); if (!b) return;
@@ -386,6 +439,7 @@ function setSide(p) {
   for (const x of document.querySelectorAll('.mapsec [data-m]')) x.hidden = !x.dataset.m.split(' ').includes(p);
   for (const id of ['faults', 'specs', 'routes', 'dnsmap', 'svcpath']) $('#' + id).hidden = id !== p;
   if (p === 'svcpath') renderSvcPath();
+  $('#cmplegend').hidden = !(cmp?.data?.full && p === 'routes'); $('#maplegend').hidden = !!cmp && p === 'routes';
   applyNation(false);
   drawRoute(bare(p) || (p === 'routes' && !!picked));
   if (bare(p)) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
@@ -428,6 +482,38 @@ function renderSide() {
   $('#sources').innerHTML = `資料來源：<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>（${when(state.sources.faults.ts)}）、<a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">TeleGeography Submarine Cable Map</a>（CC BY-NC-SA）、<a href="https://ioda.inetintel.cc.gatech.edu/country/TW" target="_blank" rel="noopener">IODA</a>（${when(state.sources.ioda.ts)}）、Natural Earth。延遲與 DNS 由本機直接量測。`;
 }
 
+// ---------- 設定 ----------
+let conf = null, setTimer = null;
+function setMsg(t, bad) { const e = $('#setmsg'); e.textContent = t; e.className = bad ? 'err' : 'note'; clearTimeout(setTimer); if (!bad && t) setTimer = setTimeout(() => { e.textContent = ''; }, 4000); }
+async function loadSettings() { try { conf = await api('/api/settings'); renderSettings(); } catch (x) { setMsg(x.message, true); } }
+async function putSetting(key, value) {
+  try { conf = await api(`/api/settings?key=${encodeURIComponent(key)}&value=${encodeURIComponent(value)}`, { method: 'POST' }); setMsg('已儲存'); return true; } catch (x) { setMsg(x.message, true); return false; } finally { renderSettings(); }
+}
+function renderSettings() {
+  const c = conf; if (!c) return;
+  const el = k => document.querySelector(`[data-set="${k}"]`), put = (box, html) => { if (box.dataset.html === html) return; const f = document.activeElement?.dataset?.set; box.innerHTML = box.dataset.html = html; if (f && !document.activeElement?.dataset?.set) el(f)?.focus({ preventScroll: true }); };
+  put($('#setkinds'), c.kinds.map(k => `<label class="opt"><input type="checkbox" data-set="kind:${k.id}"${k.on ? ' checked' : ''}><span><strong>${k.name}</strong><br><span class="muted">${k.note}</span></span></label>`).join(''));
+  for (const k of c.kinds) el('kind:' + k.id).checked = k.on;
+  for (const k of ['recover', 'quiet', 'urgent', 'update']) el(k).checked = c[k];
+  for (const k of ['from', 'to']) if (document.activeElement !== el(k)) el(k).value = c[k];
+  $('#setquiet').hidden = !c.quiet; $('#setspan').textContent = c.from === c.to ? '整天' : c.from > c.to ? '到隔天' : '';
+  const sec = s => s % 60 ? `${s} 秒` : `${s / 60} 分鐘`;
+  for (const k of ['probe', 'service', 'route']) { put(el(k), c.choices[k].map(v => `<option value="${v}">${k === 'route' ? (v ? `每 ${v} 分鐘` : '關閉') : `每 ${sec(v)}`}</option>`).join('')); el(k).value = c[k]; }
+  $('#hooknow').innerHTML = c.webhook ? `目前傳到 <strong>${esc(c.webhook)}</strong>　<button class="lnk" type="button" id="hookoff">停用</button>` : '<span class="muted">目前沒有設定。</span>';
+  const g = Map.groupBy ? Map.groupBy(c.services, s => s.group) : c.services.reduce((m, s) => m.set(s.group, [...m.get(s.group) ?? [], s]), new Map());
+  put($('#setsvcs'), [...g].map(([n, xs]) => `<p class="sub">${esc(n)}</p><div class="svcs">${xs.map(s => `<button type="button" data-set="svc:${s.id}" aria-pressed="${s.on}">${logo(s)}<span>${esc(s.name)}</span></button>`).join('')}</div>`).join(''));
+  $('#svccount').textContent = `監測中 ${c.services.filter(s => s.on).length}／${c.services.length}`;
+}
+document.querySelector('[data-page=settings]').addEventListener('change', e => { const k = e.target.dataset.set; if (!k) return; if (e.target.type === 'time' && !e.target.value) return renderSettings(); putSetting(k, e.target.type === 'checkbox' ? +e.target.checked : e.target.value); });
+$('#setsvcs').addEventListener('click', async e => { const b = e.target.closest('[data-set]'); if (!b) return; await putSetting(b.dataset.set, +(b.getAttribute('aria-pressed') !== 'true')); loadState(); });
+$('#hookform').addEventListener('submit', async e => { e.preventDefault(); const q = $('#hookq'); if (q.value.trim() && await putSetting('webhook', q.value.trim())) { q.value = ''; setMsg('已儲存，可以按「傳送測試通知」確認'); } });
+$('#hooknow').addEventListener('click', e => { if (e.target.id === 'hookoff') putSetting('webhook', ''); });
+$('#setest').addEventListener('click', async e => {
+  e.target.disabled = true; setMsg('傳送中');
+  try { const r = await api('/api/settings/test', { method: 'POST' }); r.webhook === false ? setMsg(`已送出系統通知，但 webhook 失敗：${r.error}`, true) : setMsg(`已送出系統通知${r.webhook ? '，webhook 也已收到' : ''}。沒看到時，請檢查系統的通知設定。`); } catch (x) { setMsg(x.message, true); }
+  e.target.disabled = false;
+});
+
 // ---------- 事件與回放 ----------
 let older = [], evHtml = '', rep = null, repId = null, repAt = 0, repTimer = null;
 const hm = t => new Date(t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -460,8 +546,10 @@ function drawReplay() {
   // 相同狀態的連續格子合併，寬度依格數
   const strip = l => { const v = []; for (const c of l.cells) v.at(-1)?.s === c.s ? v.at(-1).n++ : v.push({ s: c.s, n: 1 }); return v.map(x => `<i class="r-${x.s}" style="flex:${x.n}"></i>`).join(''); };
   const ticks = innerWidth <= 480 ? [0, .5, 1] : [0, .25, .5, .75, 1], used = new Set(r.lanes.flatMap(l => l.cells.map(c => c.s)));
+  // 通報在整輪追蹤結束後才發出，比確認改道的時間晚幾分鐘
+  const near = !r.event.title.includes('路由改變') ? [] : state.regions.flatMap(q => q.targets.flatMap(t => (state.routes?.[t.id]?.changes ?? []).filter(c => c.at <= r.event.ts && r.event.ts - c.at < 6e5).map(c => ({ id: t.id, at: c.at, name: t.name }))));
   $('#rpbody').innerHTML = `<p class="rpt">${icon(r.event.level)}<span><strong>${esc(r.event.title)}</strong><br><span class="muted">${when(r.event.ts)} 通報</span></span></p>
-    <ul class="rps">${r.text.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <ul class="rps">${r.text.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${near.length ? `<div class="recent">${near.map(c => cmpBtn(c.id, c.at, `${c.name} 的改道前後路徑`)).join('')}</div>` : ''}
     <div class="rpc"><button class="go" id="rpgo">播放</button><input type="range" id="rpr" min="0" max="${end}" value="0" aria-label="回放時間"><b id="rptime"></b></div>
     <div class="rpg" id="rpg"><span class="muted">事件</span><div class="rpm">${r.marks.map(m => `<span class="${m.id === r.event.id ? 'me' : ''}" style="left:${pos(m.ts)}%" data-m="${m.id}">${icon(m.level)}</span>`).join('')}</div><span></span>
     ${r.lanes.map((l, i) => `<span>${esc(l.name)}</span><div class="rpl" data-l="${i}">${strip(l)}</div><span class="num" id="rv${i}"></span>`).join('')}
@@ -478,6 +566,7 @@ function moveReplay(i) {
 }
 $('#rpbody').addEventListener('input', e => { if (e.target.id === 'rpr') { stopReplay(); moveReplay(+e.target.value); } });
 $('#rpbody').addEventListener('click', e => {
+  const m = e.target.closest('[data-cmp]'); if (m) return openCompare(m.dataset.cmp, +m.dataset.at);
   const l = e.target.closest('.rpl');
   if (l) { stopReplay(); const b = l.getBoundingClientRect(); return moveReplay(Math.round((e.clientX - b.left) / b.width * (rep.n - 1))); }
   if (e.target.id !== 'rpgo') return;

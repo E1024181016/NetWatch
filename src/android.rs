@@ -16,6 +16,7 @@ mod os;
 mod probes;
 mod routes;
 mod services;
+mod settings;
 mod sources;
 mod speed;
 mod stats;

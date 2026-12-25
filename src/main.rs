@@ -19,6 +19,7 @@ mod routes;
 mod selfup;
 mod serve;
 mod services;
+mod settings;
 mod sources;
 mod speed;
 mod stats;

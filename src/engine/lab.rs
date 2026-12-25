@@ -132,7 +132,7 @@ impl Engine {
     pub(super) fn mine_alerts(&self) {
         let list = self.mine();
         if list.is_empty() { return; }
-        let since = now() - self.cfg.probe_interval_sec as i64 * 12_000;
+        let since = now() - self.set().probe(&self.cfg) as i64 * 12_000;
         let home = arr(&lock(&self.m).state["regions"]).iter().any(|r| r["domestic"] == true && r["state"] == "down");
         let (mut out, mut set) = (vec![], lock(&self.lab.down));
         for t in list.iter().filter(|t| self.here(t) && (!home || t.net.is_some())) {
@@ -149,7 +149,7 @@ impl Engine {
         if out.is_empty() { return; }
         self.db.set("mineDown", &*set);
         drop(set);
-        for (l, t, d) in out { self.emit(l, &t, &d); }
+        for (l, t, d) in out { self.emit("mine", l, &t, &d); }
     }
 
     // ---------- 歷史統計 ----------
@@ -161,7 +161,7 @@ impl Engine {
         if let Some((d, at, n, v)) = &*c && *d == days && *n == net && now() - at < 300_000 { return v.clone(); }
         let off = chrono::Local::now().offset().local_minus_utc() as i64 * 1000;
         let start = (now() + off).div_euclid(DAY) * DAY - off - (days - 1) * DAY;
-        let every = if os::MOBILE { 900_000 } else { self.cfg.probe_interval_sec as i64 * 1000 };
+        let every = if os::MOBILE { 900_000 } else { self.past_probe() };
         let one = |id: &str, name: &str, icon: Option<&str>, group: &str| {
             let mut v = json!(stats::summarize(&self.db.probe_rows(id, start), start, days as usize, every));
             (v["id"], v["name"], v["icon"], v["group"]) = (json!(id), json!(name), json!(logo(icon)), json!(group));
@@ -258,8 +258,8 @@ impl Engine {
         let f = ipv6::judge(&s);
         self.db.set(&key, &s);
         match change {
-            Some(ipv6::Change::Down) => self.emit("warning", "IPv6 連線故障", &format!("IPv4 正常。{}", f.detail)),
-            Some(ipv6::Change::Up) => self.emit("good", "IPv6 連線恢復", &f.detail),
+            Some(ipv6::Change::Down) => self.emit("ipv6", "warning", "IPv6 連線故障", &format!("IPv4 正常。{}", f.detail)),
+            Some(ipv6::Change::Up) => self.emit("ipv6", "good", "IPv6 連線恢復", &f.detail),
             None => {}
         }
     }

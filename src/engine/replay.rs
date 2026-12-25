@@ -115,7 +115,7 @@ impl Engine {
         let to = (end.unwrap_or(if after.is_empty() { now } else { at + BEFORE }).max(at + AFTER) + AFTER).min(at + LONGEST).min(now);
         let step = ((to - from) / CELLS / 30_000 + 1) * 30_000;
         let times: Vec<i64> = (0..=(to - from) / step).map(|i| from + i * step).collect();
-        let every = if os::MOBILE { 900_000 } else { self.cfg.probe_interval_sec as i64 * 1000 };
+        let every = if os::MOBILE { 900_000 } else { self.past_probe() };
         // 圖上的時間點代表該格結束時的狀態
         let probe = |id: &str| {
             let base = self.db.probe_baseline_at(id, at - BEFORE);
@@ -144,7 +144,7 @@ impl Engine {
             let l = Lane { kind: "mine", name: t.name.clone(), base, cells: (0..times.len()).map(|i| region(std::slice::from_ref(&v), i)).collect() };
             if odd(&l) || title.starts_with(&t.name) { lanes.push(l); }
         }
-        let svc = self.cfg.service_interval_sec as i64 * 1000;
+        let svc = self.past_service();
         for x in &self.cfg.services {
             let rows: Vec<(i64, SvcRow)> = self.db.svc_span(&x.id, from - svc * 6, to);
             // 服務變慢多半只是首頁內容不同，回放只標示連不上

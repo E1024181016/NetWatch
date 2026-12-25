@@ -11,7 +11,7 @@
 <header>
   <div class="top"><span><strong>NetWatch</strong> <small id="ver" class="muted"></small><button id="newver" type="button" hidden></button></span><span id="meta" class="muted"></span></div>
   <div id="verdict" role="status" aria-live="polite"></div>
-  <button id="style" type="button">風格：<b>經典</b></button>
+  <div id="hd"><a id="cog" href="#settings" aria-label="設定"><span aria-hidden="true">⚙</span><i> 設定</i></a><button id="style" type="button"><i>風格：</i><b>經典</b></button></div>
   <nav id="nav" aria-label="分類">
     <a href="#overview">總覽</a><a href="#services">服務<i>障礙</i><b></b></a><a href="#latency"><i>區域</i>延遲<b></b></a><a href="#dns">DNS<b></b></a><a href="#stats">統計</a><a href="#lab">檢測</a><a href="#events">事件<b></b></a>
   </nav>
@@ -26,6 +26,7 @@
         <div class="tools"><div class="pickn" data-m="faults specs"><select id="area" aria-label="地區"></select><select id="nation" aria-label="國家"></select></div><div class="seg"><button id="motion">動態效果</button></div><div class="seg" id="views"><button data-v="tw">台灣周邊</button><button data-v="asia" aria-pressed="true">亞太</button><button data-v="globe">全球</button></div></div>
       </div>
       <div id="map"><canvas role="img" aria-label="連接台灣的海底電纜地球儀，障礙清單見右側"></canvas><div id="zoom"><button data-z="1.4" aria-label="放大">+</button><button data-z="0.714" aria-label="縮小">−</button></div></div>
+      <div class="legend" id="cmplegend" hidden><span><i class="ln was"></i>改變前</span><span><i class="ln way"></i>改變後</span><span><i class="ln guess"></i>虛線為推估</span></div>
       <div class="legend" id="maplegend">
         <span data-m="faults specs"><i class="ln ok"></i><span id="okword">無通報障礙</span></span><span data-m="faults specs"><i class="ln partial"></i>有部分受損通報</span><span data-m="faults specs"><i class="ln cut"></i>有斷纜通報</span><span data-m="faults specs"><i class="ln plan"></i>規劃中</span><span data-m="faults specs"><i class="x">✕</i>障礙約略位置</span><span data-m="routes" hidden><i class="ln way"></i>量到的路徑</span><span data-m="routes" hidden><i class="ln guess"></i>推估的路徑</span><span data-m="routes" hidden><i class="ln seg1"></i>可能的海纜區段（紅色為斷纜中）</span><span data-m="dnsmap" hidden><i class="ln way"></i>DNS 查詢路徑</span><span data-m="svcpath" hidden><i class="ln way"></i>到目的地的路徑</span><span data-m="svcpath" hidden>毫秒是從<span data-pc>這台電腦</span>來回該地的延遲</span><span data-m="dnsmap" hidden>圖示標在實際服務你的城市旁</span>
       </div>
@@ -97,11 +98,33 @@
     </section>
   </div>
   <div data-page="events" hidden>
-    <section id="bgpanel" hidden><div class="panel"><div class="head"><h2>背景監測</h2><div class="seg"><button id="bg" aria-pressed="false">已關閉</button></div></div><p class="note">開啟後，離開 App 仍會每 15 分鐘檢查一次，異常時跳出通知。會稍微增加耗電；使用行動數據時略過服務與封鎖檢查以節省流量。關閉時只在開啟 App 期間監測。</p></div></section>
     <section class="evs">
       <div class="panel"><h2>事件紀錄</h2><div id="evlist"></div><button class="go" id="evmore" hidden>載入更早的事件</button></div>
       <div class="panel" id="rp" hidden><div class="head"><h2>事件回放</h2><div class="tools"><button class="lnk" id="rpx">關閉</button></div></div><div id="rpbody" aria-live="polite"></div></div>
     </section>
+  </div>
+  <div data-page="settings" hidden>
+    <section id="bgpanel" hidden><div class="panel"><div class="head"><h2>背景監測</h2><div class="seg"><button id="bg" aria-pressed="false">已關閉</button></div></div><p class="note">開啟後，離開 App 仍會每 15 分鐘檢查一次，異常時跳出通知。會稍微增加耗電；使用行動數據時略過服務與封鎖檢查以節省流量。關閉時只在開啟 App 期間監測。</p></div></section>
+    <section class="two even">
+      <div class="panel"><div class="head"><h2>通知</h2><button class="go" id="setest">傳送測試通知</button></div><p class="note">改了立即生效。關閉的類別仍會記錄在「事件」，只是不跳通知。</p><p class="note" id="setmsg" role="status"></p>
+        <label class="opt"><input type="checkbox" data-set="recover"><span><strong>恢復正常時也通知</strong><br><span class="muted">關閉後只通知異常</span></span></label>
+        <label class="opt"><input type="checkbox" data-set="quiet"><span><strong>勿擾時段</strong><br><span class="muted">時段內只記錄，不跳通知，也不送 webhook</span></span></label>
+        <div id="setquiet"><div class="times"><input type="time" data-set="from" aria-label="勿擾開始時間" required> 到 <input type="time" data-set="to" aria-label="勿擾結束時間" required><span class="muted" id="setspan"></span></div>
+        <label class="opt"><input type="checkbox" data-set="urgent"><span><strong>重大中斷仍然通知</strong><br><span class="muted">例如斷網、海外全面中斷、DNS 全面失效</span></span></label></div>
+        <p class="sub">要通知的類別</p><div id="setkinds"></div>
+      </div>
+      <div class="panel"><h2>監測</h2>
+        <div class="row2"><label for="setprobe">延遲與連線</label><select id="setprobe" data-set="probe"></select></div>
+        <div class="row2"><label for="setservice">服務障礙</label><select id="setservice" data-set="service"></select></div>
+        <div class="row2"><label for="setroute">對外路由</label><select id="setroute" data-set="route"></select></div>
+        <p class="note">間隔越長越省流量，但會較晚發現異常：要連續幾次不正常才會判定。下一輪檢查起生效。</p>
+        <label class="opt"><input type="checkbox" data-set="update"><span><strong>自動檢查新版本</strong><br><span class="muted">每半天向 GitHub 查詢一次，不會自動安裝</span></span></label>
+        <p class="sub">同時傳到 Discord 或 Slack</p><p class="note">貼上該服務提供的 webhook 網址，通知會同時傳過去。網址等同密碼，只存在這個裝置，畫面不會再顯示完整內容。</p>
+        <p id="hooknow"></p>
+        <form id="hookform"><input id="hookq" type="password" aria-label="webhook 網址" placeholder="https://…" autocomplete="off" spellcheck="false" maxlength="2000"><button>儲存</button></form>
+      </div>
+    </section>
+    <section><div class="panel"><div class="head"><h2>要監測的服務</h2><span class="note" id="svccount" style="margin:0"></span></div><p class="note">點選可開啟或關閉。關閉後不再連線檢查，也不通知，既有紀錄會保留。</p><div id="setsvcs"></div></div></section>
   </div>
   <footer id="sources" class="note"></footer>
 </main>

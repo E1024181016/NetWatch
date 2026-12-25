@@ -165,14 +165,15 @@ export class Globe {
     const stops = new Map(), lines = new Map();
     for (const pts of routes) {
       const V = pts.map(p => vec(p.at)); let line = [], name = '';
-      const flush = dash => { if (line.length) lines.set(name + !!dash, { line, dash: !!dash }); line = []; name = ''; };
+      const flush = dash => { if (line.length) lines.set(name + !!dash + (pts[0].tone ?? ''), { line, dash: !!dash, tone: pts[0].tone }); line = []; name = ''; };
+      const tone = pts[0].tone, lift = tone ? pts[0].lift : 1; // 比較前後路徑時以顏色與弧高區分
       pts.forEach((p, i) => { const s = stops.get(p.name) ?? { name: p.name, v: V[i], icons: [] }; for (const k of p.icons ?? []) if (!s.icons.includes(k)) s.icons.push(k); stops.set(p.name, s); });
       for (let i = 1; i < V.length; i++) {
         if (i > 1 && !!pts[i].dash !== !!pts[i - 1].dash) flush(pts[i - 1].dash);
         if (pts[i].skip) { flush(pts[i].dash); continue; }
         const a = V[i - 1], b = V[i], w = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))), n = Math.max(2, Math.ceil(w / D / 1.5));
         name += `${pts[i - 1].name}>${pts[i].name}|`;
-        for (let k = line.length ? 1 : 0; k <= n; k++) { const q = k / n, s = Math.sin(w) || 1, f = Math.sin((1 - q) * w) / s, h = Math.sin(q * w) / s, up = 1 + Math.min(.16, w * .16) * Math.sin(Math.PI * q); line.push(a.map((x, d) => (x * f + b[d] * h) * up)); }
+        for (let k = line.length ? 1 : 0; k <= n; k++) { const q = k / n, s = Math.sin(w) || 1, f = Math.sin((1 - q) * w) / s, h = Math.sin(q * w) / s, up = 1 + Math.min(.16, w * .16) * lift * Math.sin(Math.PI * q); line.push(a.map((x, d) => (x * f + b[d] * h) * up)); }
       }
       flush(pts.at(-1).dash);
     }
@@ -401,10 +402,10 @@ export class Globe {
       g.setLineDash([10, 6]); g.lineDashOffset = still ? 0 : -t / 45; g.globalAlpha = s.cut && !one ? .55 : 1; g.lineWidth = one ? 3 : 2; g.stroke();
       g.setLineDash([]); g.globalAlpha = 1;
     }
-    this.route.lines.forEach(({ line, dash }, i) => {
+    this.route.lines.forEach(({ line, dash, tone }, i) => {
       const P = line.map(v => { const p = this.pr(v); return p[2] > 0 || Math.hypot(p[0] - this.w / 2, p[1] - this.h / 2) > this.R ? p : null; });
       g.beginPath(); let pen = false; for (const p of P) { if (!p) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; }
-      g.lineJoin = g.lineCap = 'round'; g.strokeStyle = '#c48cff'; g.globalAlpha = dash ? .12 : .25; g.lineWidth = 8; g.stroke(); g.globalAlpha = 1; g.lineWidth = 2.4; if (dash) g.setLineDash([3, 8]); g.stroke(); g.setLineDash([]);
+      g.lineJoin = g.lineCap = 'round'; g.strokeStyle = tone ?? '#c48cff'; g.globalAlpha = dash ? .12 : .25; g.lineWidth = 8; g.stroke(); g.globalAlpha = 1; g.lineWidth = 2.4; if (dash) g.setLineDash([3, 8]); g.stroke(); g.setLineDash([]);
       if (!still && !dash) { const n = P.length, head = Math.floor((t / 45 + i * 9) % (n + 14)); for (let k = 0; k < 14; k++) { const p = P[head - k]; if (p) { g.globalAlpha = 1 - k / 14; g.fillStyle = '#fff'; g.beginPath(); g.arc(p[0], p[1], 3.4 - k * .2, 0, 7); g.fill(); } } g.globalAlpha = 1; }
     });
     g.lineCap = 'butt';
