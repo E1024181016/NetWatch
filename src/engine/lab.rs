@@ -178,7 +178,7 @@ impl Engine {
     /// 選到哪個國家才查詢，保留 7 天；更新失敗時沿用舊資料。全長要逐條查，先回傳清單再於背景補上
     pub fn country(self: &Arc<Self>, slug: &str) -> Result<Value, String> {
         if !sources::is_country(slug) { return Err("沒有這個國家的資料".into()); }
-        let key = format!("cables:{slug}");
+        let key = format!("cables2:{slug}"); // 2.15.1 起多了登陸站代號
         let fresh = |k: &str, days: i64| self.db.get::<Value>(k).filter(|x| now() - x.1 < days * DAY).map(|x| x.0);
         let v = if let Some(v) = fresh(&key, 7) { v } else {
             let _one = lock(&self.lab.country);
@@ -192,7 +192,7 @@ impl Engine {
         };
         let mut v = v;
         // 上次在補全長時被關閉
-        if v["full"] != true && lock(&self.lab.filling).insert(slug.into()) { self.fill_country(format!("cables:{slug}"), v.clone()); }
+        if v["full"] != true && lock(&self.lab.filling).insert(slug.into()) { self.fill_country(key.clone(), v.clone()); }
         for c in v["cables"].as_array_mut().into_iter().flatten() { c["cap"] = capacity(st(c, "id")); }
         Ok(v)
     }

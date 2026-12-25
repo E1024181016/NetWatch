@@ -93,8 +93,22 @@ function applyNation(fly) {
   $('#views [data-v=tw]').textContent = on ? '國家周邊' : '台灣周邊';
   if (!globe) return;
   const key = !on ? 'home' : nat ? nation : 'wait';
-  if (globe.shown0 !== key) { globe.shown0 = key; globe.choose(!on ? null : { ids: new Set(nat?.cables.map(c => c.id)), landings: nat?.landings ?? [] }); painted = null; paintCables(); }
+  if (globe.shown0 !== key) { globe.shown0 = key; globe.choose(!on ? null : { ids: new Set(nat?.cables.map(c => c.id)), landings: (nat?.landings ?? []).map(l => ({ ...l, short: l.name.split(',')[0] })), places: natPlaces() }); painted = null; paintCables(); }
+  natBar(on);
   if (fly) flyNation(on);
+}
+/** 國名標在各國登陸站的中間；同一國在這批海纜中的數量一併標出 */
+function natPlaces() {
+  if (!nat) return [];
+  const mid = id => { const v = nat.landings.filter(l => l.in === id).map(l => l.at.map(x => x * Math.PI / 180)).map(([o, a]) => [Math.cos(a) * Math.cos(o), Math.cos(a) * Math.sin(o), Math.sin(a)]), s = v.reduce((p, q) => p.map((x, i) => x + q[i]), [0, 0, 0]), m = Math.hypot(...s); return v.length && m ? [Math.atan2(s[1], s[0]), Math.asin(s[2] / m)].map(x => x * 180 / Math.PI) : null; };
+  const near = id => { const c = mid(id); return c && nat.landings.filter(l => l.in === id).map(l => l.at).sort((a, b) => Math.hypot(a[0] - c[0], a[1] - c[1]) - Math.hypot(b[0] - c[0], b[1] - c[1]))[0]; };
+  const n = new Map(); for (const c of nat.cables) if (!c.planned) for (const k of c.to) n.set(k, (n.get(k) ?? 0) + 1);
+  return [{ id: nation, own: true, text: nationName(nation), at: near(nation) }, ...[...n].sort((a, b) => b[1] - a[1]).map(([id, k]) => ({ id, text: `${nationName(id)} ${k} 條`, at: near(id) }))].filter(p => p.at);
+}
+function natBar(on) {
+  $('#domword').hidden = !on; const b = $('#natbar'); b.hidden = !on || !nat; if (b.hidden) return;
+  const live = nat.cables.filter(c => !c.planned), far = new Set(live.flatMap(c => c.to)), cell = (v, k) => v ? `<span><b>${v}</b>${k}</span>` : '';
+  b.innerHTML = cell(live.filter(c => c.to.length).length, '條國際海纜') + cell(live.filter(c => !c.to.length).length, '條國內海纜') + cell(far.size, '個直達國家') + cell(nat.landings.filter(l => l.own).length, '個登陸站');
 }
 function flyNation(on) {
   const own = on ? nat?.landings.filter(l => l.own).map(l => l.at) : null; if (on && !own?.length) return;
@@ -253,7 +267,7 @@ function follow(pts) {
 function drawRoute(fly) {
   if (!globe) return;
   const cuts = (state.faults?.faults ?? []).filter(f => f.kind === 'cut' && f.mapId).map(f => f.mapId).sort(); if (cuts.join() !== cutKey) { cutKey = cuts.join(); cutNow = new Set(cuts); }
-  globe.focusCable(side === 'specs' ? pickedCable : null);
+  globe.focusCable(side === 'specs' ? pickedCable : null, nationCable(pickedCable)?.points);
   globe.showCables(!bare(side)); globe.setMarks(side === 'outages' ? outageMarks() : null);
   if (side === 'live') return drawLive(fly);
   if (side === 'svcpath') return drawSvc(fly);
@@ -976,7 +990,7 @@ const cableFaults = id => (state?.faults?.faults ?? []).filter(f => f.mapId === 
 function paintCables() {
   if (!globe || !state) return;
   const own = abroadNow() && ['faults', 'specs'].includes(side) ? nat?.cables ?? [] : map.cables.filter(c => c.tw), ids = new Set(own.map(c => c.id));
-  const status = Object.fromEntries(own.map(c => { const f = cableFaults(c.id); return [c.id, c.planned ? 'plan' : f.some(x => x.kind === 'cut') ? 'cut' : f.length ? 'partial' : 'ok']; }));
+  const status = Object.fromEntries(own.map(c => { const f = cableFaults(c.id); return [c.id, c.planned ? 'plan' : f.some(x => x.kind === 'cut') ? 'cut' : f.length ? 'partial' : c.to && !c.to.length ? 'dom' : 'ok']; }));
   const best = r => { const xs = r.targets.map(t => t.rtt).filter(x => x != null); return xs.length ? Math.min(...xs) : null; };
   const data = { status, faults: (state.faults?.faults ?? []).filter(f => !abroadNow() || !globe.shown0 || globe.shown0 === 'home' || ids.has(f.mapId)), nodes: state.regions.filter(r => NODE_AT[r.id]).map(r => ({ id: r.id, name: r.name, state: r.state, rtt: best(r), at: NODE_AT[r.id] })) };
   const key = JSON.stringify(data); if (key !== painted) { painted = key; globe.setData(data); }

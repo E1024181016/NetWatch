@@ -26,7 +26,7 @@ function geo(line) {
   return { line, levels, c, far, sin: far >= Math.SQRT2 ? 1 : far * Math.sqrt(1 - far * far / 4) };
 }
 let PX = new Float64Array(8192), PY = new Float64Array(8192), PZ = new Float64Array(8192);
-const CLASSIC = { land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', glow: '#4cc9ff', ink: '#e4f4fb', bg: '#050d16' };
+const CLASSIC = { dom: '#5be08f', land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', glow: '#4cc9ff', ink: '#e4f4fb', bg: '#050d16' };
 // 全息風格：陸地以點陣呈現，海纜與大氣改用青色
 const HOLO = { ...CLASSIC, land: 'rgba(30,120,150,.2)', coast: '#45d9e0', other: 'rgba(120,130,235,.27)', grid: 'rgba(61,240,234,.13)', ok: '#29dfe6', plan: '#8f8fc4', glow: '#3df0ea', bg: '#030817' };
 const C = { ...CLASSIC };
@@ -58,13 +58,13 @@ export class Globe {
     requestAnimationFrame(loop);
   }
   sort() {
-    const rank = { plan: 0, ok: 1, partial: 2, cut: 3 };
+    const rank = { plan: 0, dom: 1, ok: 2, partial: 3, cut: 4 };
     this.order = [...this.mine].sort((a, b) => rank[this.status[a.id] ?? 'ok'] - rank[this.status[b.id] ?? 'ok']);
   }
-  /** 突顯哪些海纜與登陸站：{ids, landings}，null 為台灣 */
+  /** 突顯哪些海纜與登陸站：{ids, landings, places}，null 為台灣；places 為其他國家畫面上的國名標籤 */
   choose(set) {
-    const { ids, landings } = set ?? this.home;
-    this.landings = landings.map(l => ({ name: l.name, v: vec(l.at) }));
+    const { ids, landings, places } = set ?? this.home;
+    this.landings = landings.map(l => ({ ...l, v: vec(l.at) })); this.places = places?.map(p => ({ ...p, v: vec(p.at) })) ?? null;
     this.mine = this.cables.filter(c => ids.has(c.id)); this.others = this.cables.filter(c => !ids.has(c.id));
     this.flow = this.mine.flatMap(c => c.v.map(({ line }) => {
       const len = [0]; for (let i = 1; i < line.length; i++) len.push(len[i - 1] + Math.hypot(...line[i].map((x, k) => x - line[i - 1][k])) / D);
@@ -77,12 +77,14 @@ export class Globe {
     const V = points.map(vec), c = V.reduce((s, v) => s.map((x, d) => x + v[d]), [0, 0, 0]), m = Math.hypot(...c) || 1;
     // 本土以外的零星島嶼不應把畫面拉太遠，取九成的範圍
     const far = V.map(v => Math.acos(Math.max(-1, Math.min(1, (v[0] * c[0] + v[1] * c[1] + v[2] * c[2]) / m)))).sort((a, b) => a - b), r = Math.max(.06, far[Math.floor((far.length - 1) * .9)]);
-    this.goto([Math.atan2(c[1], c[0]) / D, Math.asin(c[2] / m) / D, Math.max(.55, Math.min(5, .3 / Math.sin(Math.min(1.5, r))))]);
+    // 範圍很大的國家不從極區正上方看，否則方位難以辨認
+    const z = Math.max(.55, Math.min(5, .3 / Math.sin(Math.min(1.5, r)))), top = z < 1 ? 48 : 80;
+    this.goto([Math.atan2(c[1], c[0]) / D, Math.max(-top, Math.min(top, Math.asin(c[2] / m) / D)), z]);
   }
   /** 是否顯示海纜；看 DNS 時整層關閉，兩種畫面不混在一起 */
   showCables(on) { if (this.bare === !on) return; this.bare = !on; this.hot = null; this.dirty = true; }
-  /** 單獨突顯一條海纜，null 取消 */
-  focusCable(id) { if (this.focus === id) return; this.focus = id; this.dirty = true; }
+  /** 單獨突顯一條海纜，null 取消；points 為它的登陸站代號 */
+  focusCable(id, points) { if (this.focus === id) return; this.focus = id; this.ends = id && points ? new Set(points) : null; this.dirty = true; }
   setData({ status, faults, nodes }) {
     this.status = status; this.sort();
     this.faults = faults.filter(f => f.at).map(f => ({ ...f, v: vec(f.at) }));
@@ -146,6 +148,7 @@ export class Globe {
     };
     g.lineCap = 'round';
     if (!this.route && !this.bare) {
+      if (this.places) for (const l of this.landings) if (l.own && (!this.ends || this.ends.has(l.id))) beam(l.v, C.glow, .05);
       for (const { n } of this.shown ?? []) beam(n.v, LEVEL[n.state], .13);
       for (const { f } of this.spots ?? []) beam(f.v, f.kind === 'cut' ? C.cut : C.partial, still ? .16 : .16 + .03 * Math.sin(t / 400));
       for (const { n, p } of this.shown ?? []) { const r = still ? 0 : t / 900; g.globalAlpha = .9; g.strokeStyle = LEVEL[n.state]; g.lineWidth = 1.5; g.beginPath(); for (const o of [0, 2.1, 4.2]) { g.moveTo(p[0] + 9 * Math.cos(r + o), p[1] + 9 * Math.sin(r + o)); g.arc(p[0], p[1], 9, r + o, r + o + 1.2); } g.stroke(); }
@@ -295,12 +298,22 @@ export class Globe {
       g.strokeStyle = C[s]; g.setLineDash(s === 'plan' ? [4, 5] : []);
       const dim = this.focus ? (c.id === this.focus ? 1 : .13) : this.route ? .13 : 1;
       if (s !== 'plan') { g.globalAlpha = .16 * dim; g.lineWidth = 7; g.stroke(); }
-      g.globalAlpha = (s === 'plan' ? .7 : .95) * dim; g.lineWidth = s === 'ok' ? 1.4 : s === 'plan' ? 1 : 2.2; g.stroke();
+      g.globalAlpha = (s === 'plan' ? .7 : .95) * dim; g.lineWidth = s === 'ok' || s === 'dom' ? 1.4 : s === 'plan' ? 1 : 2.2; g.stroke();
       g.globalAlpha = 1;
     }
     g.setLineDash([]);
-    if (this.z > 3) for (const l of this.landings) { const p = this.pr(l.v); l.p = p; if (p[2] > 0) { g.beginPath(); g.arc(p[0], p[1], 3.5, 0, 7); g.fillStyle = C.bg; g.fill(); g.strokeStyle = '#9fd6ee'; g.lineWidth = 1.2; g.stroke(); } }
+    if (this.places) this.drawPorts(g);
+    else if (this.z > 3) for (const l of this.landings) { const p = this.pr(l.v); l.p = p; if (p[2] > 0) { g.beginPath(); g.arc(p[0], p[1], 3.5, 0, 7); g.fillStyle = C.bg; g.fill(); g.strokeStyle = '#9fd6ee'; g.lineWidth = 1.2; g.stroke(); } }
     this.labels(g);
+  }
+  /** 選其他國家時，不論遠近都畫出登陸站；自家的較亮 */
+  drawPorts(g) {
+    const q = Math.max(1.6, Math.min(3.6, 2 * this.z + .8));
+    for (const own of [false, true]) {
+      g.beginPath();
+      for (const l of this.landings) { if (!!l.own !== own || this.ends && !this.ends.has(l.id)) continue; const p = l.p = this.pr(l.v); if (p[2] > 0) { g.moveTo(p[0] + q, p[1]); g.arc(p[0], p[1], q, 0, 7); } }
+      g.fillStyle = own ? '#eafcff' : C.bg; g.fill(); g.strokeStyle = own ? C.glow : '#8fb4c8'; g.lineWidth = 1.3; g.stroke();
+    }
   }
   image(id) {
     this.images ??= new Map(); let im = this.images.get(id);
@@ -336,7 +349,13 @@ export class Globe {
     if (this.bare) { this.spots = []; this.shown = []; return; }
     this.spots = this.faults.map(f => ({ f, p: this.pr(f.v) })).filter(s => on(s.p));
     for (const s of this.spots) boxes.push([s.p[0] - 9, s.p[1] - 9, s.p[0] + 9, s.p[1] + 9]);
-    this.shown = this.z < 3 ? this.nodes.map(n => ({ n, p: this.pr(n.v) })).filter(s => on(s.p)) : [];
+    if (this.places) { // 國名優先，再由剩下的空間標登陸站
+      this.shown = []; const font = g.font;
+      for (const s of this.places.map(s => ({ s, p: this.pr(s.v) })).filter(x => on(x.p))) if (!this.ends || s.s.own || this.landings.some(l => l.in === s.s.id && this.ends.has(l.id))) { g.font = s.s.own ? '700 17px Bahnschrift, "Microsoft JhengHei UI", sans-serif' : font; this.widths.delete(s.s.text); put(s.p[0], s.p[1], s.s.text, s.s.own ? '#fff' : '#ffd9a0', 7, 'c:' + s.s.id); }
+      g.font = '12px Bahnschrift, "Microsoft JhengHei UI", sans-serif'; let left = this.ends ? 40 : Math.round(8 + 14 * this.z);
+      for (const l of this.landings) { if (left <= 0) break; if (this.ends ? !this.ends.has(l.id) : !l.own) continue; const p = this.pr(l.v); if (!on(p) || p[2] < .25) continue; const n = boxes.length; put(p[0], p[1], l.short, 'rgba(207,235,247,.85)', 7, 'l:' + l.id); if (boxes.length > n) left--; }
+      g.font = font;
+    } else this.shown = this.z < 3 ? this.nodes.map(n => ({ n, p: this.pr(n.v) })).filter(s => on(s.p)) : [];
     for (const s of this.shown) boxes.push([s.p[0] - 6, s.p[1] - 6, s.p[0] + 6, s.p[1] + 6]);
     const groups = [];
     for (const s of this.spots) { const q = groups.find(q => Math.hypot(q.p[0] - s.p[0], q.p[1] - s.p[1]) < 34); q ? q.n.add(s.f.code ?? s.f.name) : groups.push({ p: s.p, n: new Set([s.f.code ?? s.f.name]) }); }
@@ -386,7 +405,7 @@ export class Globe {
       const tail = this.holo ? [new Path2D(), new Path2D(), new Path2D()] : null, back = Math.min(1.1, .9 / this.z);
       const at = (f, d) => { let lo = 0, hi = f.len.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; f.len[m] <= d ? lo = m : hi = m; } const k = (d - f.len[lo]) / (f.len[hi] - f.len[lo] || 1), a = f.line[lo], b = f.line[hi]; return this.pr([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]); };
       for (const f of this.flow) {
-        if ((this.status[f.c.id] ?? 'ok') !== 'ok' || (this.focus ? f.c.id !== this.focus : this.route)) continue;
+        if (!['ok', 'dom'].includes(this.status[f.c.id] ?? 'ok') || (this.focus ? f.c.id !== this.focus : this.route)) continue;
         for (let d = (t / 1000 * speed + f.seed * gap) % gap; d < f.total; d += gap) {
           const p = at(f, d);
           if (p[2] > 0 && p[0] > -4 && p[1] > -4 && p[0] < W + 4 && p[1] < H + 4) { halo.moveTo(p[0] + 3.6, p[1]); halo.arc(p[0], p[1], 3.6, 0, 7); core.moveTo(p[0] + 1.4, p[1]); core.arc(p[0], p[1], 1.4, 0, 7);
@@ -396,6 +415,10 @@ export class Globe {
       }
       if (tail) { g.strokeStyle = '#d6fffb'; tail.forEach((p, j) => { g.globalAlpha = .85 - j * .3; g.lineWidth = 2.8 - j * .7; g.stroke(p); }); }
       g.fillStyle = '#d8f3ff'; g.globalAlpha = .28; g.fill(halo); g.globalAlpha = 1; g.fill(core);
+    }
+    if (this.places && !still && !this.bare && !this.route) { // 自家登陸站輪流發出波紋
+      g.strokeStyle = C.glow; g.lineWidth = 1.2;
+      this.landings.forEach((l, i) => { if (!l.own || !l.p || l.p[2] <= 0 || this.ends && !this.ends.has(l.id)) return; const k = (t / 3200 + i * .37) % 1; g.globalAlpha = (1 - k) * .6; g.beginPath(); g.arc(l.p[0], l.p[1], 3 + k * 13, 0, 7); g.stroke(); }); g.globalAlpha = 1;
     }
     for (const { n, p } of this.shown ?? []) { g.strokeStyle = LEVEL[n.state]; g.lineWidth = 2; g.fillStyle = C.bg; g.beginPath(); g.arc(p[0], p[1], 4.5, 0, 7); g.fill(); g.stroke(); }
     (this.spots ?? []).forEach(({ f, p }, i) => {
@@ -459,7 +482,7 @@ export class Globe {
     const f = this.spots?.find(s => near(s.p, 12)); if (f) return { fault: f.f };
     const n = this.shown?.find(s => near(s.p, 11)); if (n) return { node: n.n };
     if (this.bare) return null;
-    if (this.z > 3) { const l = this.landings.find(l => near(l.p, 8)); if (l) return { landing: l }; }
+    if (this.z > 3 || this.places) { const l = this.landings.find(l => near(l.p, 8)); if (l) return { landing: l }; }
     // 海纜的畫面座標只在滑鼠移動時才需要，視角沒變就沿用
     if (this.pxView !== this.view) {
       this.pxView = this.view;

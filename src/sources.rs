@@ -153,10 +153,11 @@ pub fn parse_country(slug: &str, j: &Value, lands: &Value) -> Res {
         let points: Vec<&str> = arr(&c["landing_points"]).iter().filter_map(Value::as_str).collect();
         let mut to = vec![];
         for p in &points { if let Some(x) = country_of(p) && x != slug && !to.contains(&x) { to.push(x); } }
+        let at = json!(points);
         seen.extend(points);
-        json!({ "id": c["id"], "name": c["name"], "planned": c["is_planned"], "rfs": c["rfs_year"], "to": to })
+        json!({ "id": c["id"], "name": c["name"], "planned": c["is_planned"], "rfs": c["rfs_year"], "to": to, "points": at })
     }).collect();
-    let landings: Vec<Value> = seen.into_iter().filter_map(|p| { let l = lands.get(p)?; Some(json!({ "name": l[0], "at": [l[1], l[2]], "own": country_of(p) == Some(slug) })) }).collect();
+    let landings: Vec<Value> = seen.into_iter().filter_map(|p| { let l = lands.get(p)?; Some(json!({ "id": p, "in": country_of(p), "name": l[0], "at": [l[1], l[2]], "own": country_of(p) == Some(slug) })) }).collect();
     Ok(json!({ "country": slug, "cables": cables, "landings": landings }))
 }
 pub fn fetch_country(slug: &str, lands: &Value) -> Res {
@@ -328,7 +329,8 @@ mod tests {
         let lands = json!({ "a-japan": ["A, Japan", 140.0, 35.0], "b-guam": ["B, Guam", 144.0, 13.0] });
         let v = parse_country("japan", &json!({ "cables": [{ "id": "x", "name": "X", "is_planned": false, "rfs_year": 2020, "landing_points": ["a-japan", "b-guam", "c-guam"] }, { "id": "y", "name": "Y", "landing_points": ["a-japan"] }] }), &lands).unwrap();
         assert_eq!((&v["cables"][0]["to"], &v["cables"][1]["to"]), (&json!(["guam"]), &json!([])));
-        assert_eq!(v["landings"], json!([{ "name": "A, Japan", "at": [140.0, 35.0], "own": true }, { "name": "B, Guam", "at": [144.0, 13.0], "own": false }]));
+        assert_eq!(v["landings"], json!([{ "id": "a-japan", "in": "japan", "name": "A, Japan", "at": [140.0, 35.0], "own": true }, { "id": "b-guam", "in": "guam", "name": "B, Guam", "at": [144.0, 13.0], "own": false }]));
+        assert_eq!(v["cables"][1]["points"], json!(["a-japan"]));
         assert!(parse_country("japan", &json!({}), &lands).is_err());
     }
     #[test]
