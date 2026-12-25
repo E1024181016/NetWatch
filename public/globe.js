@@ -28,8 +28,16 @@ function geo(line) {
 let PX = new Float64Array(8192), PY = new Float64Array(8192), PZ = new Float64Array(8192);
 // w0 至 w4 只用來區分全球海纜，避開代表障礙的紅、黃
 const CLASSIC = { w0: '#3aa8ff', w1: '#35d6e0', w2: '#8f8cff', w3: '#4fd6a0', w4: '#c08cf0', dom: '#5be08f', land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', glow: '#4cc9ff', ink: '#e4f4fb', bg: '#050d16' };
+// 大氣光暈（內外兩色與濃度）、海面由中心到邊緣、登陸站外框、文字底色、流動光點
+Object.assign(CLASSIC, { halo: ['58,168,255', '58,168,255', .42, .12], sea: ['#081c2c', '#061522', '#040d17'], port: '#9fd6ee', veil: 'rgba(4,13,23,.85)', spark: '#d8f3ff' });
 // 全息風格：陸地以點陣呈現，海纜與大氣改用青色
-const HOLO = { ...CLASSIC, land: 'rgba(30,120,150,.2)', coast: '#45d9e0', other: 'rgba(120,130,235,.27)', grid: 'rgba(61,240,234,.13)', ok: '#29dfe6', plan: '#8f8fc4', glow: '#3df0ea', bg: '#030817' };
+const HOLO = { ...CLASSIC, halo: ['61,240,234', '140,110,255', .42, .24], land: 'rgba(30,120,150,.2)', coast: '#45d9e0', other: 'rgba(120,130,235,.27)', grid: 'rgba(61,240,234,.13)', ok: '#29dfe6', plan: '#8f8fc4', glow: '#3df0ea', bg: '#030817' };
+const THEMES = { classic: CLASSIC, holo: HOLO,
+  day: { land: '#2c6a80', coast: '#8ccfe0', sea: ['#124660', '#0e384f', '#0a2a3d'], bg: '#0a2a3d', ok: '#5fc0ff', other: 'rgba(150,200,225,.3)', halo: ['120,205,255', '120,205,255', .5, .16] },
+  aurora: { land: '#2f2d66', coast: '#9185ea', sea: ['#17163c', '#121130', '#0c0b22'], bg: '#0c0b22', ok: '#7df0d0', dom: '#cbe86b', w0: '#7df0d0', w1: '#7fb8ff', w2: '#a89bff', w3: '#f0a3e0', w4: '#cbe86b', other: 'rgba(160,150,235,.26)', grid: 'rgba(170,160,235,.11)', glow: '#7df0d0', halo: ['125,240,208', '167,110,255', .5, .28], veil: 'rgba(12,11,34,.85)' },
+  radar: { land: '#0b3a1e', coast: '#2f9c57', sea: ['#04160b', '#031008', '#020a05'], bg: '#020a05', ok: '#4dff88', dom: '#c3ea62', w0: '#4dff88', w1: '#c3ea62', w2: '#5fd7c4', w3: '#2fbf6f', w4: '#d6ffb0', other: 'rgba(77,255,136,.2)', grid: 'rgba(77,255,136,.13)', plan: '#7fa98b', glow: '#4dff88', ink: '#d2ffdd', port: '#8fe0aa', halo: ['77,255,136', '77,255,136', .3, .08], veil: 'rgba(2,10,5,.85)', spark: '#d2ffdd' },
+  blueprint: { land: 'rgba(165,205,250,.2)', coast: '#c4defa', sea: ['#0d3d7a', '#0c376f', '#0a3063'], bg: '#0a2f5e', ok: '#ffffff', dom: '#8ff0b8', w0: '#ffffff', w1: '#8fe3ff', w2: '#c9b8ff', w3: '#8ff0b8', w4: '#ffd0ec', other: 'rgba(190,215,250,.3)', grid: 'rgba(190,220,255,.2)', plan: '#9db9da', cut: '#ff8783', partial: '#ffc83d', glow: '#a5e4ff', ink: '#ffffff', port: '#d3e4f7', halo: ['165,205,250', '165,205,250', .16, .03], veil: 'rgba(8,36,74,.88)', spark: '#ffffff' },
+  ink: { land: '#1e1e1e', coast: '#6a6a6a', sea: ['#0a0a0a', '#060606', '#030303'], bg: '#000', ok: '#dcdcdc', dom: '#8c8c8c', w0: '#ffffff', w1: '#c9c9c9', w2: '#8a8a8a', w3: '#a8a8a8', w4: '#b5b5b5', other: 'rgba(255,255,255,.15)', grid: 'rgba(255,255,255,.07)', plan: '#7a7a7a', glow: '#ffffff', ink: '#f3f3f3', port: '#bdbdbd', halo: ['255,255,255', '255,255,255', .14, .03], veil: 'rgba(0,0,0,.88)', spark: '#ffffff' } };
 const C = { ...CLASSIC };
 const LEVEL = { ok: '#35d07f', partial: '#fbb315', degraded: '#f18a59', down: '#ff5558', learning: '#8aa3b3' };
 
@@ -108,7 +116,7 @@ export class Globe {
     if (this.still.matches) { [this.lon, this.lat, this.z] = [lon, lat, z]; this.dirty = true; return; }
     this.anim = { t0: performance.now(), from, d, to: [lon, lat, z] };
   }
-  setStyle(name) { this.holo = name === 'holo'; Object.assign(C, this.holo ? HOLO : CLASSIC); if (this.holo && !this.dots) this.scatter(); this.dirty = true; }
+  setStyle(name) { this.style = name; this.holo = name === 'holo'; Object.assign(C, CLASSIC, THEMES[name]); if (this.holo && !this.dots) this.scatter(); this.stars ??= Array.from({ length: 150 }, () => [Math.random(), Math.random(), Math.random()]); this.dirty = this.repaint = true; }
   /** 在陸地上平均撒點（費氏螺旋），以縮小的平面地圖判斷是不是陸地 */
   scatter() {
     const W = 1440, H = 720, c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -121,9 +129,8 @@ export class Globe {
       if (px[(Math.min(H - 1, Math.floor((90 - Math.asin(z) / D) * 4)) * W + Math.min(W - 1, Math.floor((lo + 180) * 4))) * 4 + 3] > 127) out.push(r * Math.cos(lo * D), r * Math.sin(lo * D), z);
     }
     this.dots = { levels: TOL.map(() => Float64Array.from(out)) };
-    this.stars = Array.from({ length: 150 }, () => [Math.random(), Math.random(), Math.random()]);
   }
-  /** 全息風格：地球後方的星點與外圈刻度環 */
+  /** 地球後方的星點，全息風格另有外圈刻度環 */
   drawBack(g, t, still) {
     const { w, h, R } = this, X = w / 2, Y = h / 2;
     g.fillStyle = '#cfeeff';
@@ -132,7 +139,7 @@ export class Globe {
       if (Math.hypot(x - X, y - Y) < R) continue;
       g.globalAlpha = .2 + .6 * s * (still ? .7 : .5 + .5 * Math.sin(t / 700 + a * 40)); const q = .8 + s; g.fillRect(x, y, q, q);
     }
-    if (R < Math.hypot(w, h) / 1.7) {
+    if (this.holo && R < Math.hypot(w, h) / 1.7) {
       const ring = (r, width, dash, turn, color, alpha) => { g.beginPath(); g.setLineDash(dash.map(d => d * r * D)); g.lineDashOffset = still ? 0 : -t / 1000 * turn * r * D; g.lineWidth = width; g.strokeStyle = color; g.globalAlpha = alpha; g.arc(X, Y, r, 0, 2 * Math.PI); g.stroke(); };
       ring(R * 1.03, 4, [.3, 2.7], 1.5, C.glow, .55); ring(R * 1.052, 1.5, [70, 20, 10, 20], -7, '#9a7bff', .8); ring(R * 1.075, 2, [24, 156], 16, '#fff', .75);
       g.setLineDash([]);
@@ -166,6 +173,21 @@ export class Globe {
     g.lineCap = 'butt'; g.globalAlpha = .85; g.fillStyle = C.glow; g.font = '12px Consolas, monospace'; g.textAlign = 'left';
     g.fillText(`${Math.abs(this.lat).toFixed(1)}°${this.lat < 0 ? 'S' : 'N'}  ${Math.abs(this.lon).toFixed(1)}°${this.lon < 0 ? 'W' : 'E'}  ×${this.z.toFixed(2)}`, 10, this.h - 12);
     g.globalAlpha = 1;
+  }
+  /** 雷達風格：距離圈、十字線與繞著圓心轉的掃描 */
+  drawRadar(g, t, still) {
+    const { w, h, R } = this, X = w / 2, Y = h / 2, r = Math.min(R, Math.hypot(w, h) / 2);
+    g.save(); g.beginPath(); g.arc(X, Y, r, 0, 7); g.clip();
+    g.strokeStyle = C.glow; g.lineWidth = 1; g.globalAlpha = .16; g.beginPath();
+    for (const k of [.25, .5, .75]) { g.moveTo(X + r * k, Y); g.arc(X, Y, r * k, 0, 7); } g.moveTo(X - r, Y); g.lineTo(X + r, Y); g.moveTo(X, Y - r); g.lineTo(X, Y + r); g.stroke();
+    if (!still) { const a = t / 900 % (2 * Math.PI), q = g.createConicGradient(a, X, Y); q.addColorStop(0, 'rgba(77,255,136,0)'); q.addColorStop(.8, 'rgba(77,255,136,0)'); q.addColorStop(1, 'rgba(77,255,136,.3)'); g.globalAlpha = 1; g.fillStyle = q; g.fillRect(0, 0, w, h); g.globalAlpha = .7; g.beginPath(); g.moveTo(X, Y); g.lineTo(X + Math.cos(a) * r, Y + Math.sin(a) * r); g.stroke(); }
+    g.restore();
+  }
+  /** 藍圖風格：球緣外的角度刻度 */
+  drawTicks(g) {
+    const { w, h, R } = this, X = w / 2, Y = h / 2; g.strokeStyle = C.coast; g.fillStyle = C.coast; g.lineWidth = 1; g.globalAlpha = .7; g.font = '10px Consolas, monospace'; g.textAlign = 'center'; g.beginPath();
+    for (let a = 0; a < 360; a += 5) { const c = Math.cos(a * D), s = Math.sin(a * D), o = a % 30 ? a % 10 ? 4 : 7 : 12; g.moveTo(X + c * (R + 5), Y - s * (R + 5)); g.lineTo(X + c * (R + 5 + o), Y - s * (R + 5 + o)); if (a % 30 === 0) g.fillText(a + '°', X + c * (R + 28), Y - s * (R + 28) + 3); }
+    g.moveTo(X + R + 5, Y); g.arc(X, Y, R + 5, 0, 7); g.stroke(); g.globalAlpha = 1; g.textAlign = 'left';
   }
   setMotion(on) { this.still.matches = !on; this.dirty = true; }
   /**
@@ -253,12 +275,13 @@ export class Globe {
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
     if (R < Math.hypot(w, h)) { // 大氣光暈
       const a = g.createRadialGradient(X, Y, R * .96, X, Y, R * 1.14);
-      const [p, q] = this.holo ? ['61,240,234', '140,110,255'] : ['58,168,255', '58,168,255'];
-      a.addColorStop(0, `rgba(${p},.42)`); a.addColorStop(.35, `rgba(${q},${this.holo ? .24 : .12})`); a.addColorStop(1, `rgba(${q},0)`);
+      const [p, q, i, o] = C.halo;
+      a.addColorStop(0, `rgba(${p},${i})`); a.addColorStop(.35, `rgba(${q},${o})`); a.addColorStop(1, `rgba(${q},0)`);
       g.fillStyle = a; g.fillRect(0, 0, w, h);
+      if (this.style === 'blueprint') this.drawTicks(g);
     }
     const sea = g.createRadialGradient(X - R * .3, Y - R * .4, 0, X, Y, R);
-    sea.addColorStop(0, '#081c2c'); sea.addColorStop(.75, '#061522'); sea.addColorStop(1, '#040d17');
+    sea.addColorStop(0, C.sea[0]); sea.addColorStop(.75, C.sea[1]); sea.addColorStop(1, C.sea[2]);
     g.fillStyle = sea; g.beginPath(); g.arc(X, Y, R, 0, 7); g.fill();
     // 經緯線
     g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath();
@@ -321,7 +344,7 @@ export class Globe {
     }
     g.setLineDash([]);
     if (this.places) this.drawPorts(g);
-    else if (this.z > 3) for (const l of this.landings) { const p = this.pr(l.v); l.p = p; if (p[2] > 0) { g.beginPath(); g.arc(p[0], p[1], 3.5, 0, 7); g.fillStyle = C.bg; g.fill(); g.strokeStyle = '#9fd6ee'; g.lineWidth = 1.2; g.stroke(); } }
+    else if (this.z > 3) for (const l of this.landings) { const p = this.pr(l.v); l.p = p; if (p[2] > 0) { g.beginPath(); g.arc(p[0], p[1], 3.5, 0, 7); g.fillStyle = C.bg; g.fill(); g.strokeStyle = C.port; g.lineWidth = 1.2; g.stroke(); } }
     this.labels(g);
   }
   /** 選其他國家時，不論遠近都畫出登陸站；自家的較亮 */
@@ -350,7 +373,7 @@ export class Globe {
         const [dx, dy] = at[i];
         const r = [x + dx - 3, y + dy - 12, x + dx + tw + 3, y + dy + 4 + extra];
         if (r[0] < 0 || r[2] > this.w || r[1] < 0 || r[3] > this.h || hit(r)) continue;
-        boxes.push(r); g.lineWidth = 4; g.strokeStyle = 'rgba(4,13,23,.85)'; g.strokeText(text, x + dx, y + dy); g.fillStyle = color; g.fillText(text, x + dx, y + dy); this.slots.set(key, i);
+        boxes.push(r); g.lineWidth = 4; g.strokeStyle = C.veil; g.strokeText(text, x + dx, y + dy); g.fillStyle = color; g.fillText(text, x + dx, y + dy); this.slots.set(key, i);
         icons.forEach((id, k) => { const im = this.image(id); if (im.complete && im.naturalWidth) g.drawImage(im, x + dx + k * 22, y + dy + 6, 20, 20); });
         return;
       }
@@ -420,9 +443,9 @@ export class Globe {
     this.repaint = false;
     const g = this.cx, still = this.still.matches;
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height);
-    if (this.holo) { g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); this.drawBack(g, t, still); g.setTransform(1, 0, 0, 1, 0, 0); }
+    if (this.holo || this.style === 'aurora') { g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); this.drawBack(g, t, still); g.setTransform(1, 0, 0, 1, 0, 0); }
     g.drawImage(this.layer, 0, 0); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    if (this.holo) this.drawHolo(g, t, still);
+    if (this.holo) this.drawHolo(g, t, still); if (this.style === 'radar') this.drawRadar(g, t, still);
     if (this.hot) { const c = this.mine.find(x => x.id === this.hot); g.beginPath(); for (const l of c.v) this.path(g, l); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     if (this.route) this.drawRoute(g, t, still);
     if (this.sky) this.drawSky(g);
@@ -444,7 +467,7 @@ export class Globe {
         }
       }
       if (tail) { g.strokeStyle = '#d6fffb'; tail.forEach((p, j) => { g.globalAlpha = .85 - j * .3; g.lineWidth = 2.8 - j * .7; g.stroke(p); }); }
-      g.fillStyle = '#d8f3ff'; g.globalAlpha = .28; g.fill(halo); g.globalAlpha = 1; g.fill(core);
+      g.fillStyle = C.spark; g.globalAlpha = .28; g.fill(halo); g.globalAlpha = 1; g.fill(core);
     }
     if (this.places && !(this.mix && this.z <= 3) && !still && !this.bare && !this.route) { // 自家登陸站輪流發出波紋
       g.strokeStyle = C.glow; g.lineWidth = 1.2;
@@ -528,7 +551,7 @@ export class Globe {
     }
     g.lineCap = 'butt';
   }
-  tag(g, p, text) { g.font = '600 13px Bahnschrift, "Microsoft JhengHei UI", sans-serif'; g.lineJoin = 'round'; const w = g.measureText(text).width, x = p[0] + 14 + w > this.w ? p[0] - 14 - w : p[0] + 14; g.lineWidth = 4; g.strokeStyle = 'rgba(4,13,23,.85)'; g.strokeText(text, x, p[1] + 4); g.fillStyle = C.ink; g.fillText(text, x, p[1] + 4); }
+  tag(g, p, text) { g.font = '600 13px Bahnschrift, "Microsoft JhengHei UI", sans-serif'; g.lineJoin = 'round'; const w = g.measureText(text).width, x = p[0] + 14 + w > this.w ? p[0] - 14 - w : p[0] + 14; g.lineWidth = 4; g.strokeStyle = C.veil; g.strokeText(text, x, p[1] + 4); g.fillStyle = C.ink; g.fillText(text, x, p[1] + 4); }
   pickSat(x, y) {
     const S = this.sats, F = S.fleet; let best = 11, id = null;
     const test = i => { const p = this.satAt(F.at(i)); if (p) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < best) { best = d; id = i; } } };

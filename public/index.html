@@ -7,11 +7,11 @@
 <link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="floor"></div>
+<div id="floor"></div><div id="styles" role="radiogroup" aria-label="介面風格" hidden></div>
 <header>
   <div class="top"><span><strong>NetWatch</strong> <small id="ver" class="muted"></small><button id="newver" type="button" hidden></button><i id="zh">一纜無遺</i></span><span id="meta" class="muted"></span></div>
   <div id="verdict" role="status" aria-live="polite"></div>
-  <div id="hd"><a id="cog" href="#settings" aria-label="設定"><span aria-hidden="true">⚙</span><i> 設定</i></a><button id="style" type="button"><i>風格：</i><b>經典</b></button></div>
+  <div id="hd"><a id="cog" href="#settings" aria-label="設定"><span aria-hidden="true">⚙</span><i> 設定</i></a><button id="style" type="button" aria-haspopup="true" aria-expanded="false"><i>風格：</i><b>經典</b></button></div>
   <nav id="nav" aria-label="分類">
     <a href="#overview">總覽</a><a href="#services">服務<i>障礙</i><b></b></a><a href="#latency"><i>區域</i>延遲<b></b></a><a href="#dns">DNS<b></b></a><a href="#stats">統計</a><a href="#lab">檢測</a><a href="#events">事件<b></b></a>
   </nav>

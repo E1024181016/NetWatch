@@ -19,8 +19,13 @@ let player = null; // 展示中的播放器
 const api = async (u, o) => { const r = await fetch(u, o), j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
 
 const NODE_AT = { tw: [121.5, 25], jp: [139.7, 35.7], kr: [127, 37.5], hk: [114.2, 22.3], cn: [121.4, 31.2], sg: [103.8, 1.3], us: [-119.5, 36], au: [151.2, -33.9], eu: [8.7, 50.1] };
-const root = document.documentElement, STYLES = { classic: '經典', holo: '全息' };
-root.dataset.style = localStorage.getItem('style') === 'holo' ? 'holo' : 'classic';
+const root = document.documentElement, STYLES = { // 名稱、說明、縮圖用的底色／面板／文字／重點色
+  classic: ['經典', '深藍底、準星框面板', '#040a12', '#0e2435', '#8fb0c2', '#4cc9ff'], holo: ['全息', '光格地面、點陣陸地與掃描光', '#02040c', '#0c2140', '#9a7bff', '#3df0ea'],
+  day: ['晴日', '淺色介面，白天看得清楚', '#edf2f5', '#ffffff', '#506675', '#00679f'], aurora: ['極光', '圓角半透明面板、流動色光', '#0b0a1c', '#2b2758', '#a89bff', '#7df0d0'],
+  radar: ['雷達', '綠色螢光幕、旋轉掃描線', '#010502', '#08200f', '#7fbd91', '#4dff88'], blueprint: ['藍圖', '工程圖紙、白線與角度刻度', '#0a2a54', '#0e3d78', '#b2cdec', '#ffffff'],
+  ink: ['素黑', '純黑底、沒有裝飾，適合 OLED', '#000000', '#1b1b1b', '#8a8a8a', '#ffffff'] };
+const savedStyle = () => { const s = localStorage.getItem('style'); return Object.hasOwn(STYLES, s ?? '') ? s : 'classic'; };
+root.dataset.style = savedStyle();
 let state, hist, hours = 6, map, globe, painted;
 const tip = $('#tip');
 function showTip(e, html) {
@@ -214,6 +219,7 @@ function showPage() {
   scrollTo(0, 0); if (state) renderNav();
   if (p === 'overview' && side === 'live') loadApps(); if (p === 'stats') loadStats(); if (p === 'lab') { loadLab(); loadApps(); loadGame(); } if (p === 'settings') loadSettings();
   p === 'settings' ? $('#cog').setAttribute('aria-current', 'page') : $('#cog').removeAttribute('aria-current');
+  if (p === 'latency') drawCharts(); // 剛才看不到的圖表沒有畫
 }
 addEventListener('hashchange', showPage);
 const isBad = x => x.state === 'down' || x.state === 'degraded';
@@ -1209,16 +1215,23 @@ const motionBtn = $('#motion');
 function setMotion(on) { motion = on; motionBtn.setAttribute('aria-pressed', on); root.dataset.motion = on ? 'on' : 'off'; globe?.setMotion(on); }
 setMotion(motion);
 motionBtn.addEventListener('click', () => { setMotion(!motion); localStorage.setItem('motion', motion ? 'on' : 'off'); });
-const styleBtn = $('#style'), nameStyle = () => { styleBtn.lastElementChild.textContent = STYLES[root.dataset.style]; };
+const styleBtn = $('#style'), styleBox = $('#styles'), nameStyle = () => { const k = root.dataset.style; styleBtn.lastElementChild.textContent = STYLES[k][0]; $('meta[name=theme-color]').content = STYLES[k][2]; for (const b of styleBox.children) { const on = b.dataset.k === k; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; b.lastElementChild.textContent = on ? '使用中' : ''; } };
+styleBox.innerHTML = Object.entries(STYLES).map(([k, [name, text, bg, box, ink, hot]]) => `<button type="button" role="radio" data-k="${k}"><svg viewBox="0 0 54 36" aria-hidden="true"><path fill="${bg}" d="M0 0h54v36H0z"/><path fill="${box}" d="M4 10h30v22H4zM37 10h13v22H37z"/><circle cx="19" cy="21" r="8" fill="${bg}" stroke="${hot}" stroke-width="1.5"/><path stroke="${ink}" stroke-width="2" d="M4 5h18M39 14h9M39 19h9"/><path stroke="${hot}" stroke-width="2" d="M39 24h6"/></svg><span>${name}<small>${text}</small></span><em></em></button>`).join('');
 nameStyle();
-styleBtn.addEventListener('click', () => {
-  const next = root.dataset.style === 'holo' ? 'classic' : 'holo';
+function openStyles(on) { styleBox.hidden = !on; styleBtn.setAttribute('aria-expanded', on); if (!on) return; const r = styleBtn.getBoundingClientRect(); styleBox.style.top = r.bottom + 6 + 'px'; styleBox.style.right = Math.max(12, root.clientWidth - r.right) + 'px'; styleBox.style.maxHeight = innerHeight - r.bottom - 18 + 'px'; styleBox.querySelector('[aria-checked=true]').focus(); }
+styleBtn.addEventListener('click', () => openStyles(styleBox.hidden));
+addEventListener('pointerdown', e => { if (!styleBox.hidden && !e.target.closest('#styles,#style')) openStyles(false); });
+styleBox.addEventListener('keydown', e => { const all = [...styleBox.children], i = all.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); all[(i + d + all.length) % all.length].focus(); } else if (e.key === 'Escape') { openStyles(false); styleBtn.focus(); } });
+styleBox.addEventListener('click', e => { const k = e.target.closest('button')?.dataset.k; if (k) useStyle(k); });
+addEventListener('storage', e => { if (e.key === 'style') { root.dataset.style = savedStyle(); nameStyle(); globe?.setStyle(root.dataset.style); } }); // 動態桌布跟著主視窗換
+function useStyle(next) {
+  if (next === root.dataset.style) return;
   localStorage.setItem('style', next);
-  // 沒有手動設定過動態效果時，選全息風格就一併開啟
-  if (next === 'holo' && !localStorage.getItem('motion')) setMotion(true);
+  // 沒有手動設定過動態效果時，選全息或雷達就一併開啟
+  if (['holo', 'radar'].includes(next) && !localStorage.getItem('motion')) setMotion(true);
   const apply = () => { root.dataset.style = next; nameStyle(); globe?.setStyle(next); };
   motion && document.startViewTransition ? document.startViewTransition(apply) : apply();
-});
+}
 async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
