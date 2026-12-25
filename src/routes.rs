@@ -45,7 +45,7 @@ pub fn locate(host: Option<&str>, asn: Option<u32>) -> Option<Place> {
 }
 
 const DOMAIN_ORG: &[(&str, &str)] = &[(".hinet.net", "中華電信"), (".ntt.net", "NTT"), (".as3491.net", "PCCW Global"), (".twelve99.net", "Arelion"), (".twelve99-cust.net", "Arelion"), (".as6453.net", "Tata"), (".vultrusercontent.com", "Vultr"), (".cogentco.com", "Cogent"), (".amazonaws.com", "AWS"), (".chief.net.tw", "是方電訊")];
-const NAME_ORG: &[(&str, &str)] = &[("VERISIGN", "Verisign"), ("VRSN", "Verisign"), ("QUAD9", "Quad9"), ("CISCO-UMBRELLA", "OpenDNS"), ("OPENDNS", "OpenDNS"), ("K-ROOT", "RIPE NCC"), ("M-ROOT", "WIDE"), ("FACEBOOK", "Meta"), ("NETFLIX", "Netflix"), ("AS-SSI", "Netflix"), ("ROBLOX", "Roblox"), ("AKAMAI", "Akamai"), ("FASTLY", "Fastly"), ("TELEGRAM", "Telegram"), ("SPETW", "蝦皮"), ("GITHUB", "GitHub"), ("VALVE", "Steam"), ("ANTHROPIC", "Anthropic")];
+const NAME_ORG: &[(&str, &str)] = &[("GOOGLE-CLOUD", "Google Cloud"), ("VERISIGN", "Verisign"), ("VRSN", "Verisign"), ("QUAD9", "Quad9"), ("CISCO-UMBRELLA", "OpenDNS"), ("OPENDNS", "OpenDNS"), ("K-ROOT", "RIPE NCC"), ("M-ROOT", "WIDE"), ("FACEBOOK", "Meta"), ("NETFLIX", "Netflix"), ("AS-SSI", "Netflix"), ("ROBLOX", "Roblox"), ("AKAMAI", "Akamai"), ("FASTLY", "Fastly"), ("TELEGRAM", "Telegram"), ("SPETW", "蝦皮"), ("GITHUB", "GitHub"), ("VALVE", "Steam"), ("ANTHROPIC", "Anthropic")];
 const CLOUD: &[&str] = &["Vultr", "AWS", "阿里雲", "Google", "Cloudflare", "Microsoft", "Verisign", "Quad9", "OpenDNS", "RIPE NCC", "WIDE", "TWNIC"];
 fn org_of_asn(asn: Option<u32>) -> Option<&'static str> { asn.and_then(|a| T::ORG.iter().find(|x| x.0 == a).map(|x| x.1)) }
 pub fn org_of(asn: Option<u32>, as_name: Option<&str>, host: Option<&str>) -> Option<String> {

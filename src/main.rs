@@ -2,6 +2,7 @@
 mod analyze;
 mod blocking;
 mod checkup;
+mod cloud;
 mod config;
 mod conns;
 mod db;

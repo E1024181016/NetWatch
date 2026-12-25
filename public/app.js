@@ -370,7 +370,7 @@ function renderSvcPath() {
   let body = `<p class="note">輸入 IP 或網域，或選一個服務，查看從${PC()}到它沿途經過的節點。</p>`;
   if (s) {
     const r = svcRes;
-    body = `<h2 class="wl">${mark(s)}${esc(s.name)}</h2>${ip ? '' : `<p>${badge(s.state, esc(s.label))}</p>`}${svcErr ? `<p class="err">${esc(svcErr)}</p>` : !r ? '<p class="note">正在追蹤到目的地的每個節點，約需 5 到 15 秒，沒有回應時會再久一些。</p>' : `<p class="site">${ip ? ipLine(r) : `${r.place ? `由${esc(r.place.name)}的機房服務` : '業者沒有標示機房位置'}${r.connected ? '' : '；目前連不上，以下是封包能走到的地方'}`}</p>${!ip && r.place ? '<p class="note">依網站回應的機房代碼或主機名稱判斷。大型服務的 DNS 會輪流分配不同機房，重新追蹤可能換到別的城市。</p>' : ''}<p class="segs">${segHtml(r.segments)}</p>${hopsHtml(s, r, s.last?.tcp, r.connected || (ip ? null : false))}${r.hops.length && r.hops.every(h => h.local) ? '' : cableHtml(r.cables, true)}`}
+    body = `<h2 class="wl">${mark(s)}${esc(s.name)}</h2>${ip ? '' : `<p>${badge(s.state, esc(s.label))}</p>`}${svcErr ? `<p class="err">${esc(svcErr)}</p>` : !r ? '<p class="note">正在追蹤到目的地的每個節點，約需 5 到 15 秒，沒有回應時會再久一些。</p>' : `<p class="site">${ip ? ipLine(r) + (r.entry ? `</p><p class="cmpsum">${icon('warning')}<span><b>這是全球入口，不一定是伺服器所在地。</b>${ENTRY}${peer(r.ip)?.reply != null ? `<br>伺服器回應約 <b>${ms(peer(r.ip).reply)}</b>。${FAR()}` : ''}</span>` : '') : `${r.place ? `由${esc(r.place.name)}的機房服務` : '業者沒有標示機房位置'}${r.connected ? '' : '；目前連不上，以下是封包能走到的地方'}`}</p>${!ip && r.place ? '<p class="note">依網站回應的機房代碼或主機名稱判斷。大型服務的 DNS 會輪流分配不同機房，重新追蹤可能換到別的城市。</p>' : ''}<p class="segs">${segHtml(r.segments)}</p>${hopsHtml(s, r, s.last?.tcp, r.connected || (ip ? null : false))}${r.hops.length && r.hops.every(h => h.local) ? '' : cableHtml(r.cables, true)}`}
       <div class="seg acts">${r || svcErr ? '<button data-act="again">重新追蹤</button>' : ''}${ip ? '' : '<button data-act="detail">連線階段與官方公告</button>'}</div>`;
   }
   box.innerHTML = pick + body; wrap.scrollTop = top; if (sel) box.querySelector(sel)?.focus({ preventScroll: true });
@@ -392,6 +392,7 @@ function drawPath(s, r, alt, fly) {
   else if (at && d.name !== pts.at(-1).key) pts.push({ key: d.name, name: d.name, at, ms: end });
   else if (d) pts.at(-1).ms = end;
   pts.at(-1).icons = s.icon && (d || !typed(s.id)) ? [s.icon] : []; // 不知道目的地在哪時，不把圖示標在最後看到的城市
+  if (r.entry && typed(s.id)) pts.at(-1).name += '（入口）';
   globe.setRoutes([follow(pts.map(({ name, at, ms: v, icons }) => ({ name: v == null ? name : `${name} ${ms(v)}`, at, icons })))], fly);
 }
 $('#svcpath').addEventListener('click', e => {
@@ -768,7 +769,7 @@ function renderGame() {
   const word = !s.sent ? '' : !g.troubles.length ? (s.sent < 10 ? '' : `${icon('good')}<span>${on ? '目前' : '全程'}穩定，沒有偵測到明顯的延遲升高或掉包。</span>`) : `${icon('warning')}<span>有 ${g.troubles.length} 段不穩，${by.length > 1 ? '最常出在' : '問題出在'}<b>${by[0][0][0]}</b>。${by[0][0][1]}</span>`;
   const html = `<div class="ghead"><h3>${on ? '監測中' : '監測結果'}：${esc(g.name || g.ip)}</h3><span><button data-g="${on ? 'stop' : 'clear'}">${on ? '停止監測' : '關閉結果'}</button></span></div>
     <p class="note wl">${g.icon ? logo({ icon: g.icon, name: g.org }) : ''}<span>${esc(g.ip)}${g.org ? `　${esc(g.org)}` : ''}　${s.sent ? `已記錄 ${lasted((g.ended ?? g.at) - g.started)}` : g.error ? '' : '正在找出途中的節點，約需 5 到 15 秒…'}</span></p>
-    ${g.error ? `<p class="err">${esc(g.error)}</p>` : ''}${g.via ? `<p class="note">這個伺服器不回應量測，改量途中最後一個有回應的節點 ${esc(g.via)}，實際延遲會再高一些。</p>` : ''}
+    ${g.error ? `<p class="err">${esc(g.error)}</p>` : ''}${g.via ? `<p class="note">這個伺服器不回應量測，改量途中最後一個有回應的節點 ${esc(g.via)}，實際延遲會再高一些。</p>` : ''}${peer(g.ip) ? `<p class="note">這是全球入口，這裡只量得到你家到入口這一段。${peer(g.ip).reply != null ? `伺服器回應約 ${ms(peer(g.ip).reply)}。` : '真正的伺服器可能在它後面。'}</p>` : ''}
     ${s.sent ? `<div class="gs">${on ? cell('現在', s.now == null ? '沒有回應' : ms(s.now)) : ''}${cell('中位數', s.ms == null ? '—' : ms(s.ms))}${cell('最高', s.max == null ? '—' : ms(s.max))}${cell('抖動', s.jitter == null ? '—' : ms(s.jitter))}${cell('掉包', `${rate && rate < .1 ? '<0.1' : rate.toFixed(rate ? 1 : 0)}%`)}</div>${word ? `<p class="cmpsum">${word}</p>` : ''}<div id="gchart">${gameChart(g)}</div>
     ${g.troubles.length ? `<ul class="gl2">${g.troubles.slice(-6).reverse().map(t => `<li><span>${clock(t.from)}　${lasted(t.to - t.from + 1000)}</span><b>${CAUSE[t.cause][0]}</b><span class="muted">${t.peak == null ? '完全沒有回應' : `最高 ${ms(t.peak)}`}${t.lost && t.peak != null ? `，掉 ${t.lost}/${t.sent}` : ''}</span></li>`).join('')}</ul>${g.troubles.length > 6 ? `<p class="note">只列出最近 6 段，共 ${g.troubles.length} 段。</p>` : ''}` : ''}` : ''}`;
   if (html === gameHtml) return; const key = box.contains(document.activeElement) && document.activeElement.dataset.g; box.innerHTML = gameHtml = html; if (key) box.querySelector('[data-g]')?.focus({ preventScroll: true });
@@ -777,6 +778,10 @@ $('#game').addEventListener('click', e => { const b = e.target.closest('[data-g]
 $('#game').addEventListener('pointermove', e => { const s = e.target.closest('.gc'); if (!s) return; const r = s.querySelector('svg').getBoundingClientRect(); gameAt = Math.max(0, Math.min(.9999, (e.clientX - r.left) / r.width)); $('#gread').innerHTML = gameRead(); });
 $('#game').addEventListener('pointerout', e => { if (e.target.closest('.gc') && !e.relatedTarget?.closest?.('.gc')) { gameAt = null; const x = $('#gread'); if (x) x.innerHTML = gameRead(); } });
 // ---------- 程式連線 ----------
+/** 同一個 IP 在世界各地都有的位址；真正的伺服器在它後面，無法追蹤 */
+const ENTRY = '同一個 IP 在世界各地都有，你連到的是最近的一個；網站或遊戲真正的伺服器可能在它後面的其他國家。';
+const FAR = () => { const v = state?.regions.filter(r => !r.domestic).map(r => [r.name, Math.min(...r.targets.map(t => t.baseline ?? t.rtt ?? Infinity))]).filter(x => x[1] < 1e4).sort((a, b) => a[1] - b[1]) ?? []; return v.length ? `參考：從這裡到${v.map(x => `${x[0]} ${Math.round(x[1])}`).join('、')} ms。` : ''; };
+const peer = ip => apps?.programs.flatMap(p => p.items).filter(i => i.ip === ip && i.entry).sort((a, b) => (b.reply ?? 0) - (a.reply ?? 0))[0];
 let apps = null, appTimer = null, appHtml = '', appAll = new Set();
 const appsOn = () => page() === 'lab' && labTab === 'apps';
 async function loadApps() {
@@ -795,7 +800,9 @@ function renderApps() {
   const u = apps.udp ?? {}, b = $('#udpgo'), err = u.error ? `UDP：${u.error}　` : '';
   b.disabled = u.state === 'asking'; b.textContent = { asking: '等待權限確認…', on: '停止顯示 UDP' }[u.state] ?? '顯示遊戲連線（UDP）';
   $('#appsum').textContent = err + (u.state === 'on' && !apps.programs.some(p => p.items.some(i => i.udp != null)) ? '正在等待 UDP 資料。' : '') + `${xs.length} 個程式，連到 ${new Set(xs.flatMap(p => p.items.map(i => i.ip))).size} 個位址`;
-  const row = (i, name) => `<li><span>${i.trace ? `<button class="lnk" data-ip="${esc(i.ip)}" title="在地球上追蹤路徑">${esc(i.ip)}</button>` : `<span title="路徑追蹤只支援 IPv4">${esc(i.ip)}</span>`}<span class="muted">:${i.port}</span></span><span class="who">${i.lan ? '<span class="muted">區域網路</span>' : i.wait ? '<span class="muted">查詢業者中</span>' : `${i.icon ? logo({ icon: i.icon, name: i.org }) : ''}<span>${esc(i.org ?? '業者不明')}${i.place ? `<span class="muted">　${esc(i.place)}</span>` : ''}${i.host ? `<br><span class="muted host">${esc(i.host)}</span>` : ''}</span>`}</span><span class="muted num">${i.trace && !i.lan ? `<button class="mon" data-mon="${esc(i.ip)}" data-name="${esc(name)}" aria-label="監測 ${esc(i.ip)}">監測</button> ` : ''}${i.udp != null ? `UDP ${size(i.udp)}/秒` : i.open ? `${i.open} 條` : '連線中'}</span></li>`;
+  const tag = i => i.entry ? `<span class="entry" title="${ENTRY}${i.reply == null ? '按「顯示遊戲連線（UDP）」後可估計回應時間。' : ''}">全球入口</span>` : '';
+  const reply = i => i.reply != null ? `<br><span class="rep" title="程式送出資料到收到回應的中位數，包含伺服器處理時間。${FAR()}">伺服器回應約 ${ms(i.reply)}</span>` : '';
+  const row = (i, name) => `<li><span>${i.trace ? `<button class="lnk" data-ip="${esc(i.ip)}" title="在地球上追蹤路徑">${esc(i.ip)}</button>` : `<span title="路徑追蹤只支援 IPv4">${esc(i.ip)}</span>`}<span class="muted">:${i.port}</span></span><span class="who">${i.lan ? '<span class="muted">區域網路</span>' : i.wait ? '<span class="muted">查詢業者中</span>' : `${i.icon ? logo({ icon: i.icon, name: i.org }) : ''}<span>${esc(i.org ?? '業者不明')}${i.place ? `<span class="muted">　${esc(i.place)}</span>` : ''}${tag(i)}${i.host ? `<br><span class="muted host">${esc(i.host)}</span>` : ''}${reply(i)}</span>`}</span><span class="muted num">${i.trace && !i.lan ? `<button class="mon" data-mon="${esc(i.ip)}" data-name="${esc(name)}" aria-label="監測 ${esc(i.ip)}">監測</button> ` : ''}${i.udp != null ? `UDP ${size(i.udp)}/秒` : i.open ? `${i.open} 條連線` : '連線中'}</span></li>`;
   const html = xs.map(p => { const all = q || appAll.has(p.name), list = all ? p.items : p.items.slice(0, 5); return `<div class="app"><h3>${esc(p.name)}<span class="muted">${p.pids > 1 ? `${p.pids} 個程序，` : ''}${p.items.length} 個位址</span></h3><ul>${list.map(i => row(i, p.name)).join('')}</ul>${p.items.length > 5 && !q ? `<button class="lnk" data-more="${esc(p.name)}">${all ? '收起' : `顯示其餘 ${p.items.length - 5} 個`}</button>` : ''}</div>`; }).join('') || `<p class="note">${q ? '沒有符合的連線。' : '目前沒有對外連線。'}</p>`;
   if (html === appHtml) return;
   const f = document.activeElement?.dataset, key = f?.ip ? `[data-ip="${f.ip}"]` : f?.mon ? `[data-mon="${f.mon}"]` : f?.more ? `[data-more="${CSS.escape(f.more)}"]` : null;

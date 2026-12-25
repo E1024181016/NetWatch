@@ -11,8 +11,8 @@ impl Engine {
     pub fn watch_udp(&self, on: bool) { if on { self.peers.udp.start() } else { self.peers.udp.stop() } }
     /// 業者查詢在背景進行，先回傳已知的部分。查過的位址只留在記憶體，不寫入資料庫
     pub fn programs(self: &Arc<Self>) -> Value {
-        let (udp, flows) = self.peers.udp.view();
-        let list = conns::group(&conns::list(), &flows, &conns::names());
+        let (udp, flows, talks) = self.peers.udp.view();
+        let list = conns::group(&conns::list(), &flows, &talks, &conns::names());
         let mut todo: Vec<String> = vec![];
         let (known, hops) = (lock(&self.peers.known), lock(&self.m).hops.clone());
         let programs: Vec<Value> = list.iter().map(|p| json!({ "name": p.name, "pids": p.pids, "items": p.peers.iter().map(|x| {
@@ -23,8 +23,9 @@ impl Engine {
             let wait = net && v4 && info.is_none() && !known.contains_key(&ip);
             if wait && !todo.contains(&ip) { todo.push(ip.clone()); }
             let org = info.and_then(|i| routes::org_of(i.asn, i.org.as_deref(), i.host.as_deref()));
-            let place = info.and_then(|i| routes::locate(i.host.as_deref(), i.asn)).and_then(|p| p.city.or_else(|| p.cc.as_deref().and_then(routes::country).map(Into::into)));
-            json!({ "ip": ip, "port": x.port, "n": x.n, "open": x.open, "udp": x.udp.map(|l| l.rate), "lan": !net, "trace": v4, "wait": wait, "icon": org.as_deref().and_then(|o| logo(get(T::ORG_ICON, o))), "org": org, "host": info.and_then(|i| i.host.as_ref()), "place": place })
+            let c = if net { self.cloud(&ip, info.and_then(|i| i.asn)) } else { Default::default() };
+            let place = info.and_then(|i| routes::locate(i.host.as_deref(), i.asn)).or(c.place).and_then(|p| p.city.or_else(|| p.cc.as_deref().and_then(routes::country).map(Into::into)));
+            json!({ "ip": ip, "port": x.port, "n": x.n, "open": x.open, "udp": x.udp.map(|l| l.rate), "entry": c.entry, "reply": x.reply.filter(|_| c.entry), "lan": !net, "trace": v4, "wait": wait, "icon": org.as_deref().and_then(|o| logo(get(T::ORG_ICON, o))), "org": org, "host": info.and_then(|i| i.host.as_ref()), "place": place })
         }).collect::<Vec<_>>() })).collect();
         drop(known);
         if !todo.is_empty() && !self.peers.busy.swap(true, Ordering::SeqCst) {

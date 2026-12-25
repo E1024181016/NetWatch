@@ -1,6 +1,7 @@
 //! 監測排程與目前狀態
 use crate::analyze::{self as an, Baseline};
 use crate::blocking::{self, Block};
+use crate::cloud;
 use crate::config::{Config, Resolver, Target};
 use crate::db::Db;
 use crate::dnspath::{self, SiteState};
@@ -63,6 +64,8 @@ pub struct Engine {
     lab: lab::Lab,
     #[cfg(not(target_os = "android"))]
     peers: programs::Peers,
+    /// 目前採用的雲端位址清單與整理好的結果
+    nets: Mutex<(Option<Arc<Value>>, cloud::Nets)>,
     #[cfg(not(target_os = "android"))]
     game: gamewatch::GameWatch,
 }
@@ -79,7 +82,7 @@ fn mobile() -> Value { json!({ "net": os::net().map(|n| n.name), "metered": os::
 #[cfg(not(target_os = "android"))]
 fn mobile() -> Value { Value::Null }
 fn capacity(id: &str) -> Value { json!(get(T::CAPACITY, id).map(|(t, more, old, src)| json!({ "tbps": t, "more": more, "old": old, "src": src }))) }
-const SOURCES: [&str; 7] = ["update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
+const SOURCES: [&str; 8] = ["clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
 /// 地圖已移除的舊海纜
 const APCN2: [&str; 5] = ["jp", "kr", "cn", "hk", "sg"];
 
@@ -106,7 +109,7 @@ impl Engine {
         let targets = cfg.regions.iter().flat_map(|r| r.targets.clone()).collect();
         let lab = lab::Lab::load(&db);
         let set = Mutex::new(Arc::new(db.get("settings").map(|x| x.0).unwrap_or_default()));
-        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, set, lab, #[cfg(not(target_os = "android"))] peers: Default::default(), #[cfg(not(target_os = "android"))] game: Default::default(), db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
+        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, set, lab, #[cfg(not(target_os = "android"))] peers: Default::default(), #[cfg(not(target_os = "android"))] game: Default::default(), nets: Default::default(), db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -127,6 +130,8 @@ impl Engine {
         if !c.blocking.platforms.is_empty() { self.repeat("封鎖檢查", 1, c.blocking.interval_sec, |e| e.block_round()); }
         // 清單約 12 MB，每天只抓一次；失敗時每小時重試
         self.repeat("封鎖清單", 15, 3600, |e| if !os::metered() && e.stale("blocklist", DAY) { e.refresh("blocklist", || { let r = blocking::fetch_list()?; e.db.set_blocklist(&r).map_err(|x| x.to_string())?; Ok(blocking::list_stats(&r, &e.cfg.blocking.platforms)) }); });
+        // 用來分辨雲端的全球入口與固定機房；約 3 MB，每週更新一次
+        self.repeat("雲端位址", 5, 3600, |e| if !os::metered() && e.stale("clouds", 7 * DAY) { e.refresh("clouds", cloud::fetch); });
         self.repeat("路由", 6, 180, |e| e.route_round()); // 等端點位址解析完成
         self.repeat("DNS 路徑", 6, 180, |e| e.dns_path_round());
         self.repeat("IODA", 4, 600, |e| { e.refresh("ioda", sources::fetch_ioda); });
@@ -355,7 +360,14 @@ impl Engine {
             Some(c) if now() - c.ts < 30 * DAY => c,
             old => match routes::lookup_hop(ip) { Some(x) => { lock(&self.m).hops.insert(ip.into(), x.clone()); x } None => match old { Some(c) => c, None => return Default::default() } },
         };
-        HopInfoView { org: routes::org_of(i.asn, i.org.as_deref(), i.host.as_deref()), place: routes::locate(i.host.as_deref(), i.asn).unwrap_or_default(), host: i.host }
+        HopInfoView { org: routes::org_of(i.asn, i.org.as_deref(), i.host.as_deref()), place: routes::locate(i.host.as_deref(), i.asn).unwrap_or_default(), host: i.host, asn: i.asn }
+    }
+    /// 依雲端業者公布的清單查詢位址；清單更新後才重新整理
+    fn cloud(&self, ip: &str, asn: Option<u32>) -> cloud::Found {
+        let d = Self::data(&lock(&self.m), "clouds");
+        let mut n = lock(&self.nets);
+        if let Some(d) = d && !n.0.as_ref().is_some_and(|o| Arc::ptr_eq(o, &d)) { *n = (Some(d.clone()), cloud::Nets::new(&d)); }
+        n.1.find(ip, asn)
     }
     /// 追蹤一次並附上電信商與地點；斷線而沒有任何公開節點時回傳 None
     fn trace_path(&self, ip: &str, max: u8, owner: Option<&str>, passes: u32) -> Option<Path> {
@@ -504,7 +516,7 @@ impl Engine {
         let v = svc.map(|(h, p)| services::visit(h, p, secs(6), true)).unwrap_or_default();
         let Some(ip) = (if let Some(t) = target { if t.parse::<std::net::Ipv4Addr>().is_ok() { Some(t.to_string()) } else { probes::resolve_host(t) } } else { dns.map_or(v.ip, |r| self.resolver_ip(r)) }) else { return fail("查不到位址，可能是 DNS 或本機網路有問題") };
         if ip == blocking::BLOCK_IP.to_string() { return fail("網域遭 DNS 封鎖，沒有連到真正的服務"); }
-        let (p, own, at) = std::thread::scope(|s| {
+        let (p, mut own, at) = std::thread::scope(|s| {
             let (o, d) = (s.spawn(|| self.hop_info(&ip)), s.spawn(|| dns.and_then(|r| self.dns_site(r))));
             (self.trace_path(&ip, 30, dns.and_then(|r| r.org.as_deref()), 3), o.join().unwrap_or_default(), d.join().ok().flatten())
         });
@@ -512,12 +524,14 @@ impl Engine {
         let rtt = par(&p.hops, |h| routes::ping_ms(&h.ip));
         // 自行輸入的目的地沒有網頁檢查可參考，不回應追蹤時改試常見連接埠
         let connected = if target.is_some() { p.reached || par(&[443, 80, 53, 22], |x| probes::tcp_connect(&ip, *x).is_some()).contains(&true) } else { v.responded };
+        let c = self.cloud(&ip, own.asn);
+        if own.place.cc.is_none() && let Some(x) = c.place { own.place = x; }
         let own_site = || own.place.cc.is_some().then(|| dnspath::Site { code: None, city: own.place.city.clone(), cc: own.place.cc.clone(), at: own.place.at });
         let site = if dns.is_some() { at.filter(|s| s.cc.is_some()) } else { dnspath::edge_site(&v.headers, own.host.as_deref()).or_else(own_site) };
         let place = site.map(|s| json!({ "name": s.place().name().or(s.code), "cc": s.cc, "at": s.at }));
         let hops: Vec<_> = p.hops.iter().zip(rtt).map(|(h, ms)| json!({ "ttl": h.ttl, "ip": h.ip, "host": h.host, "org": h.org, "icon": logo(h.org.as_deref().and_then(|o| get(T::ORG_ICON, o))),
             "place": routes::Place { city: h.city.clone(), cc: h.cc.clone(), at: None }.name(), "cc": h.cc, "at": h.at, "ms": ms, "local": !routes::is_public(&h.ip), "end": h.ip == ip })).collect();
-        json!({ "id": id, "at": now(), "host": host, "ip": p.ip, "connected": connected, "reached": p.reached, "segments": seg_view(&p.segments), "place": place, "org": own.org, "icon": logo(own.org.as_deref().and_then(|o| get(T::ORG_ICON, o))), "hops": hops })
+        json!({ "id": id, "at": now(), "host": host, "ip": p.ip, "connected": connected, "reached": p.reached, "segments": seg_view(&p.segments), "place": place, "entry": c.entry, "org": own.org, "icon": logo(own.org.as_deref().and_then(|o| get(T::ORG_ICON, o))), "hops": hops })
     }
 
     // ---------- 流量 ----------
@@ -655,4 +669,4 @@ impl Engine {
     }
 }
 #[derive(Default)]
-struct HopInfoView { org: Option<String>, host: Option<String>, place: routes::Place }
+struct HopInfoView { asn: Option<u32>, org: Option<String>, host: Option<String>, place: routes::Place }

@@ -59,7 +59,7 @@ pub static ORG_ICON: &[(&str, &str)] = &[
     ("Vultr", "vultr"),
     ("AWS", "aws"),
     ("阿里雲", "aliyun"),
-    ("Google", "google"),
+    ("Google", "google"), ("Google Cloud", "google"),
     ("Cloudflare", "cloudflare"),
     ("Microsoft", "microsoft"),
     ("Verisign", "verisign"),
