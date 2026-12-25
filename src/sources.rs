@@ -93,6 +93,8 @@ pub fn landing_region(l: &Value) -> Option<&'static str> {
     if st(l, "id").ends_with("-taiwan") { return (l["at"][0].as_f64()? >= 120.0 && l["at"][1].as_f64()? <= 25.5).then_some("tw"); }
     landing_regions([st(l, "id")]).first().copied()
 }
+/// 海纜資料的格式版本；與已存的不同時立即重新下載
+pub const CABLES_V: u64 = 2;
 pub fn fetch_cables() -> Res {
     let urls = ["cable/cable-geo.json", "landing-point/landing-point-geo.json", "country/taiwan.json"].map(|p| format!("{MAP}{p}"));
     let mut r = par(&urls, |u| get_json(u, 60)).into_iter().collect::<Result<Vec<_>, _>>()?;
@@ -115,9 +117,14 @@ pub fn fetch_cables() -> Res {
         c["planned"] = i["is_planned"].clone(); c["rfs"] = i["rfs_year"].clone(); c["length"] = len[id].clone();
         c["regions"] = json!(landing_regions(arr(&i["landing_points"]).iter().filter_map(Value::as_str)));
     } }
+    // 其他地方規劃中的海纜，供地球上推算路線時略過；查不到就當作已啟用
+    let busy = ["united-states", "canada", "united-kingdom", "ireland", "france", "spain", "portugal", "italy", "greece", "denmark", "norway", "egypt", "saudi-arabia", "oman", "united-arab-emirates", "india", "sri-lanka", "singapore", "malaysia", "indonesia", "thailand", "vietnam", "philippines", "china", "japan", "south-korea", "guam", "australia", "new-zealand", "brazil", "south-africa"];
+    for j in busy.chunks(8).flat_map(|b| par(b, |c| get_json(&format!("{MAP}country/{c}.json"), 30))).flatten() {
+        for i in arr(&j["cables"]).iter().filter(|i| i["is_planned"] == true) { if let Some(c) = cables.get_mut(st(i, "id")) { c["planned"] = json!(true); } }
+    }
     let pts: std::collections::HashSet<&str> = info.values().flat_map(|c| arr(&c["landing_points"])).filter_map(Value::as_str).collect();
     let landings: Vec<_> = arr(&land["features"]).iter().filter(|f| pts.contains(st(&f["properties"], "id"))).map(|f| json!({ "id": f["properties"]["id"], "name": f["properties"]["name"], "at": pt(&f["geometry"]["coordinates"]) })).collect();
-    Ok(json!({ "cables": cables.into_iter().map(|x| x.1).collect::<Vec<_>>(), "landings": landings }))
+    Ok(json!({ "v": CABLES_V, "cables": cables.into_iter().map(|x| x.1).collect::<Vec<_>>(), "landings": landings }))
 }
 
 /// 可選擇的國家代號，與資料來源的網址相同；由長到短排列，登陸站代號以國家代號結尾

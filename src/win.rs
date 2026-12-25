@@ -19,9 +19,11 @@ pub struct Echo {
     /// 目的地本身的回應；否則是中途節點
     pub end: bool,
 }
-/// 送出一個 ICMP 回應要求；逾時回傳 None
+/// 送出一個 ICMP 回應要求；逾時回傳 None。
+/// 逾時至少 1 秒：Windows 在更短的設定下，會把每個控制代碼的第一個遠端回應當成逾時
 pub fn echo(ip: Ipv4Addr, ttl: u8, timeout: u32) -> Option<Echo> {
     unsafe {
+        let timeout = timeout.max(1000);
         let h = IcmpCreateFile();
         if h == INVALID_HANDLE_VALUE { return None; }
         let data = [0x61u8; 32];

@@ -21,6 +21,8 @@ mod lab;
 mod replay;
 mod reroute;
 #[cfg(not(target_os = "android"))]
+mod gamewatch;
+#[cfg(not(target_os = "android"))]
 mod programs;
 
 pub enum Note { Event { level: String, title: String, detail: String }, Status { level: String, title: String },
@@ -61,6 +63,8 @@ pub struct Engine {
     lab: lab::Lab,
     #[cfg(not(target_os = "android"))]
     peers: programs::Peers,
+    #[cfg(not(target_os = "android"))]
+    game: gamewatch::GameWatch,
 }
 
 fn logo(id: Option<&str>) -> Option<&str> { id.filter(|i| crate::http::has_icon(i)) }
@@ -102,7 +106,7 @@ impl Engine {
         let targets = cfg.regions.iter().flat_map(|r| r.targets.clone()).collect();
         let lab = lab::Lab::load(&db);
         let set = Mutex::new(Arc::new(db.get("settings").map(|x| x.0).unwrap_or_default()));
-        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, set, lab, #[cfg(not(target_os = "android"))] peers: Default::default(), db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
+        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, set, lab, #[cfg(not(target_os = "android"))] peers: Default::default(), #[cfg(not(target_os = "android"))] game: Default::default(), db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -130,7 +134,7 @@ impl Engine {
         self.repeat("TPIX", 4, 300, |e| { e.refresh("tpix", traffic::fetch_tpix); });
         self.repeat("新版本", 20, 3600, |e| if e.set().update(&e.cfg) { if e.stale("update", DAY / 2) { e.check_update(); } else { e.tell_update(); } });
         // 障礙定位需要海纜路線，因此先取得地圖
-        self.repeat("海纜", 4, 1800, |e| { if e.stale("cables", 7 * DAY) { e.refresh("cables", sources::fetch_cables); } e.refresh_faults(); });
+        self.repeat("海纜", 4, 1800, |e| { if e.stale("cables", 7 * DAY) || Self::data(&lock(&e.m), "cables").is_none_or(|d| d["v"] != sources::CABLES_V) { e.refresh("cables", sources::fetch_cables); } e.refresh_faults(); });
     }
     /// 比目前新的版本
     pub fn new_version(&self) -> Option<String> {

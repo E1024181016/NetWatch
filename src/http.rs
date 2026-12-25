@@ -35,6 +35,14 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
         #[cfg(not(target_os = "android"))]
         (false, "/api/programs") => json_out(200, &e.programs()),
         #[cfg(not(target_os = "android"))]
+        (false, "/api/programs/watch") => json_out(200, &e.game_view()),
+        #[cfg(not(target_os = "android"))]
+        (true, "/api/programs/watch") => match q("do").as_deref() {
+            Some("stop") => { e.game_stop(); json_out(200, &e.game_view()) }
+            Some("clear") => { e.game_clear(); json_out(200, &e.game_view()) }
+            _ => e.game_start(&q("ip").unwrap_or_default(), &q("name").unwrap_or_default()).map_or_else(|x| err(400, &x), |_| json_out(200, &e.game_view())),
+        }
+        #[cfg(not(target_os = "android"))]
         (true, "/api/programs/udp") => { e.watch_udp(q("on").as_deref() == Some("1")); json_out(200, &json!({ "ok": true })) }
         (false, "/api/settings") => json_out(200, &e.settings()),
         (true, "/api/settings") => e.change(&q("key").unwrap_or_default(), &q("value").unwrap_or_default()).map_or_else(|x| err(400, x), |v| json_out(200, &v)),

@@ -26,6 +26,8 @@ pub fn locate(host: Option<&str>, asn: Option<u32>) -> Option<Place> {
     if re!(r"\.twelve99(-cust)?\.net$").is_match(&h) { return cap(re!(r"^([a-z]+)-b")).and_then(|k| place_of(&k)); }
     if h.ends_with(".as6453.net") && let Some(k) = cap(re!(r"-([a-z]+)\.as6453")) { return place_of(&k); }
     if (h.ends_with(".atlas.cogentco.com") || h.ends_with(".he.net")) && let Some(k) = cap(re!(r"\.([a-z]{3})\d+\.(?:atlas|he\.)")) { return place_of(&k); }
+    // OVH 骨幹，例如 be102.dfw-da2-sbb2-8k.tx.us；名稱不是真正的網域，以整體格式判斷
+    if let Some(k) = cap(re!(r"^be\d+\.([a-z]{3})-[a-z0-9]+(?:-sbb\d)?-(?:nc\d|\d+k)\.[a-z]+\.(?:us|eu|ca|asia)$")) { return place_of(&k); }
     if h.ends_with(".hinet.net") {
         let short = |k: &str| city(match k { "la" => "lax", "pa" => "pao", "sj" => "sjc", "ny" => "nyc", "sg" => "sin", "hk" => "hkg", _ => "tyo" });
         if let Some(k) = cap(re!(r"(?:^|[.-])(la|pa|sj|ny|sg|hk|tk|ty)-r\d+\.|\.r\d+-(la|pa|sj|ny|sg|hk|tk|ty)\.")) { return short(&k); }
@@ -230,7 +232,7 @@ mod tests {
     }
     #[test]
     fn hostnames() {
-        for (h, want) in [("ae-11.a03.tokyjp05.jp.bb.gin.ntt.net", "東京"), ("ce-3-5-3.a01.tokyjp09.jp.ce.gin.ntt.net", "東京"), ("ae-6.r24.sngpsi07.sg.bb.gin.ntt.net", "新加坡"), ("ae-19.a01.chwahk03.hk.bb.gin.ntt.net", "香港"),
+        for (h, want) in [("be102.dfw-da2-sbb2-8k.tx.us", "達拉斯"), ("be107.was-nva1-sbb1-nc5.va.us", "華盛頓"), ("be112.par-th2-sbb1-nc5.fr.eu", "巴黎"), ("be104.pdx-pdx02-sbb1-8k.oregon.us", "波特蘭"), ("be103.bhs-g1-nc5.qc.ca", "蒙特婁"), ("ae-11.a03.tokyjp05.jp.bb.gin.ntt.net", "東京"), ("ce-3-5-3.a01.tokyjp09.jp.ce.gin.ntt.net", "東京"), ("ae-6.r24.sngpsi07.sg.bb.gin.ntt.net", "新加坡"), ("ae-19.a01.chwahk03.hk.bb.gin.ntt.net", "香港"),
             ("Hu0-0-0-20.br03.seo03.as3491.net", "首爾"), ("Vultr-Holdings.TE-0-0-0-24.br03.seo03.as3491.net", "首爾"), ("BE47.br07.sin02.as3491.net", "新加坡"), ("if-bundle-7-2.qcore1.hk2-hongkong.as6453.net", "香港"),
             ("sjo-b23-link.ip.twelve99.net", "聖荷西"), ("kanc-bb2-link.ip.twelve99.net", "堪薩斯城"), ("ewr-bb2-link.ip.twelve99.net", "紐約"), ("ffm-b5-link.ip.twelve99.net", "法蘭克福"),
             ("202-39-91-105.la-r42.us.hinet.net", "洛杉磯"), ("202-39-84-25.r32-la.us.hinet.net", "洛杉磯"), ("pa-r32.us.hinet.net", "帕羅奧圖"), ("220-128-6-165.sg-r42.sg.hinet.net", "新加坡"), ("220-128-1-153.tpdb-4511.hinet.net", "tw"),

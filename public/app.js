@@ -1,5 +1,6 @@
 import { Globe, VIEWS } from './globe.js';
 import { cableSegment } from './cablepath.js';
+import { network } from './wayfind.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const ms = v => v == null ? '無回應' : v < 10 ? `${v.toFixed(1)} ms` : `${Math.round(v)} ms`;
@@ -168,7 +169,7 @@ function showPage() {
   for (const el of document.querySelectorAll('[data-page]')) el.hidden = el.dataset.page !== p;
   for (const a of document.querySelectorAll('#nav a')) a.hash === '#' + p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   scrollTo(0, 0); if (state) renderNav();
-  if (p === 'stats') loadStats(); if (p === 'lab') { loadLab(); loadApps(); } if (p === 'settings') loadSettings();
+  if (p === 'stats') loadStats(); if (p === 'lab') { loadLab(); loadApps(); loadGame(); } if (p === 'settings') loadSettings();
   p === 'settings' ? $('#cog').setAttribute('aria-current', 'page') : $('#cog').removeAttribute('aria-current');
 }
 addEventListener('hashchange', showPage);
@@ -242,8 +243,15 @@ function renderRoutes() {
   box.scrollTop = top; if (focus) box.querySelector(`[data-route="${focus}"]`)?.focus();
   drawRoute(false);
 }
+let net = null, cutKey = '', cutNow = new Set();
+/** 讓各段沿著海纜與陸上骨幹走；斷線的海纜盡量避開 */
+function follow(pts) {
+  if (!net) return pts;
+  return pts.map((p, i) => { if (!i || p.skip) return p; const w = net(pts[i - 1].at, p.at, cutNow); return w ? { ...p, via: w.path } : p; });
+}
 function drawRoute(fly) {
   if (!globe) return;
+  const cuts = (state.faults?.faults ?? []).filter(f => f.kind === 'cut' && f.mapId).map(f => f.mapId).sort(); if (cuts.join() !== cutKey) { cutKey = cuts.join(); cutNow = new Set(cuts); }
   globe.focusCable(side === 'specs' ? pickedCable : null);
   globe.showCables(!['dnsmap', 'svcpath'].includes(side));
   if (side === 'svcpath') return drawSvc(fly);
@@ -256,7 +264,7 @@ function drawRoute(fly) {
   const leg = legTo(x, own, r), cutIds = new Set(x.cables.cut);
   const segs = [...x.cables.ok, ...x.cables.cut].filter(id => !pickedSeg || id === pickedSeg).map(id => ({ id, cut: cutIds.has(id), path: segment(id, x.cables.via, leg.at)?.path })).filter(s => s.path);
   if (segs.length) pts[1] = { ...pts[1], skip: true };
-  globe.setRoutes([pts], fly, segs);
+  globe.setRoutes([follow(pts)], fly, segs);
 }
 function pathPts(segments, own, r) {
   const dest = cityOf(own, r), pts = [{ name: '台灣', at: NODE_AT.tw }];
@@ -306,7 +314,7 @@ function renderCompare() {
 function drawCompare(fly) {
   const d = cmp.data; if (!d?.full) return globe.setRoutes(null);
   const r = state.regions.find(q => q.targets.some(t => t.id === cmp.id)), own = r.targets.find(t => t.id === cmp.id);
-  const make = (x, tone, lift) => { const p = pathPts(x.segments, own, r); p[0] = { ...p[0], tone, lift }; if (own.icon) p[p.length - 1] = { ...p.at(-1), icons: [own.icon] }; return p; };
+  const make = (x, tone, lift) => { const p = pathPts(x.segments, own, r); p[0] = { ...p[0], tone, lift, wide: tone === WAS }; if (own.icon) p[p.length - 1] = { ...p.at(-1), icons: [own.icon] }; return follow(p); };
   globe.setRoutes([make(d.before, WAS, 1.9), make(d.after, NOW, 1)], fly);
 }
 const CITY_AT = { 東京: [139.7, 35.7], 首爾: [127, 37.5], 香港: [114.2, 22.3], 上海: [121.5, 31.2], 深圳: [114.1, 22.6], 新加坡: [103.8, 1.35], 奧勒岡: [-119.7, 45.8], 洛杉磯: [-118.2, 34], 雪梨: [151.2, -33.9], 法蘭克福: [8.7, 50.1] };
@@ -384,7 +392,7 @@ function drawPath(s, r, alt, fly) {
   else if (at && d.name !== pts.at(-1).key) pts.push({ key: d.name, name: d.name, at, ms: end });
   else if (d) pts.at(-1).ms = end;
   pts.at(-1).icons = s.icon && (d || !typed(s.id)) ? [s.icon] : []; // 不知道目的地在哪時，不把圖示標在最後看到的城市
-  globe.setRoutes([pts.map(({ name, at, ms: v, icons }) => ({ name: v == null ? name : `${name} ${ms(v)}`, at, icons }))], fly);
+  globe.setRoutes([follow(pts.map(({ name, at, ms: v, icons }) => ({ name: v == null ? name : `${name} ${ms(v)}`, at, icons })))], fly);
 }
 $('#svcpath').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -413,7 +421,7 @@ function drawDns(fly) {
     for (const p of d.segments.flatMap(s => s.places)) if (p.at && p.cc !== 'tw' && p.name !== pts.at(-1).name) pts.push({ name: p.name, at: p.at });
     if (d.place?.at && d.place.cc !== 'tw' && d.place.name !== pts.at(-1).name) pts.push({ name: d.place.name, at: d.place.at });
     pts[pts.length - 1] = { ...pts.at(-1), icons: d.icon ? [d.icon] : [] };
-    return pts;
+    return follow(pts);
   });
   globe.setRoutes(routes, fly);
 }
@@ -732,8 +740,42 @@ let labTab = ['use', 'net', 'apps'].find(x => x === localStorage.getItem('labtab
 function showLab() {
   for (const b of $('#labtabs').children) b.setAttribute('aria-pressed', b.dataset.b === labTab);
   for (const s of document.querySelectorAll('[data-lab]')) s.hidden = s.dataset.lab !== labTab;
-  loadApps();
+  loadApps(); loadGame();
 }
+// ---------- 遊戲連線監測 ----------
+let game = null, gameTimer = null, gameHtml = '', gameAt = null;
+const CAUSE = { home: ['自家網路', '路由器同時變慢或掉包，先檢查 Wi-Fi、網路線，或是不是有人在大量下載。'], isp: ['電信商', '自家路由器正常，但電信商在台灣的節點同時不穩。'], abroad: ['國外段或伺服器', '自家與電信商都正常，問題在國外線路或遊戲伺服器。'], beyond: ['自家以外', '自家路由器正常；電信商的節點不回應，無法再細分。'] };
+async function loadGame() {
+  clearTimeout(gameTimer); if (!appsOn()) return;
+  if (!document.hidden) try { game = await api('/api/programs/watch'); renderGame(); } catch { /* 下次再試 */ }
+  clearTimeout(gameTimer); if (appsOn()) gameTimer = setTimeout(loadGame, game && !game.ended ? 2000 : 6000);
+}
+async function gameDo(q) { try { game = await api('/api/programs/watch?' + q, { method: 'POST' }); renderGame(); loadGame(); } catch (x) { $('#appsum').textContent = x.message; } }
+const lasted = v => { const s = Math.round(v / 1000); return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小時 ${Math.floor(s % 3600 / 60)} 分`; };
+const clock = v => new Date(v).toLocaleTimeString('zh-TW', { hour12: false });
+function gameChart(g) {
+  const c = g.chart; if (c.length < 2) return '<p class="note">正在收集資料…</p>';
+  const top = Math.max(20, ...c.map(x => x[2] ?? 0)) * 1.1, t0 = c[0][0], t1 = Math.max(t0 + 1, c.at(-1)[0]), X = t => (t - t0) / (t1 - t0) * 600, Y = v => 120 - v / top * 116;
+  const line = k => { let d = '', pen = false; for (const x of c) { if (x[k] == null) { pen = false; continue; } d += `${pen ? 'L' : 'M'}${X(x[0]).toFixed(1)} ${Y(x[k]).toFixed(1)}`; pen = true; } return d; };
+  return `<div class="gc"><span class="gy">${ms(top)}</span><span class="gy low">0</span><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="延遲變化，中位數 ${ms(g.sum.ms)}，最高 ${ms(g.sum.max)}">${g.troubles.map(t => `<rect class="gb" x="${X(t.from).toFixed(1)}" y="0" width="${Math.max(2, X(t.to) - X(t.from)).toFixed(1)}" height="120"/>`).join('')}<path class="gx" d="${line(2)}"/><path class="gm" d="${line(1)}"/>${c.filter(x => x[3]).map(x => `<line class="gl" x1="${X(x[0]).toFixed(1)}" x2="${X(x[0]).toFixed(1)}" y1="110" y2="120"/>`).join('')}</svg></div>
+    <div class="gt muted"><span>${clock(t0)}</span><span id="gread">${gameRead()}</span><span>${clock(c.at(-1)[0])}</span></div>`;
+}
+function gameRead() { const x = gameAt != null && game?.chart[Math.min(game.chart.length - 1, Math.floor(gameAt * game.chart.length))]; return x ? `${clock(x[0])}　${x[1] == null ? '沒有回應' : ms(x[1])}${x[2] != null && x[2] > x[1] + 1 ? `，最高 ${ms(x[2])}` : ''}${x[3] ? `，掉 ${x[3]} 次` : ''}` : '<i class="kl"></i>延遲　<i class="kd"></i>掉包'; }
+function renderGame() {
+  const box = $('#game'), g = game; box.hidden = !g; if (!g) return void (box.innerHTML = gameHtml = '');
+  const s = g.sum, on = !g.ended, cell = (k, v) => `<div><span class="muted">${k}</span><b>${v}</b></div>`, rate = s.sent ? s.lost / s.sent * 100 : 0;
+  const by = Object.entries(CAUSE).map(([k, v]) => [v, g.troubles.filter(t => t.cause === k)]).filter(x => x[1].length).sort((a, b) => b[1].length - a[1].length);
+  const word = !s.sent ? '' : !g.troubles.length ? (s.sent < 10 ? '' : `${icon('good')}<span>${on ? '目前' : '全程'}穩定，沒有偵測到明顯的延遲升高或掉包。</span>`) : `${icon('warning')}<span>有 ${g.troubles.length} 段不穩，${by.length > 1 ? '最常出在' : '問題出在'}<b>${by[0][0][0]}</b>。${by[0][0][1]}</span>`;
+  const html = `<div class="ghead"><h3>${on ? '監測中' : '監測結果'}：${esc(g.name || g.ip)}</h3><span><button data-g="${on ? 'stop' : 'clear'}">${on ? '停止監測' : '關閉結果'}</button></span></div>
+    <p class="note wl">${g.icon ? logo({ icon: g.icon, name: g.org }) : ''}<span>${esc(g.ip)}${g.org ? `　${esc(g.org)}` : ''}　${s.sent ? `已記錄 ${lasted((g.ended ?? g.at) - g.started)}` : g.error ? '' : '正在找出途中的節點，約需 5 到 15 秒…'}</span></p>
+    ${g.error ? `<p class="err">${esc(g.error)}</p>` : ''}${g.via ? `<p class="note">這個伺服器不回應量測，改量途中最後一個有回應的節點 ${esc(g.via)}，實際延遲會再高一些。</p>` : ''}
+    ${s.sent ? `<div class="gs">${on ? cell('現在', s.now == null ? '沒有回應' : ms(s.now)) : ''}${cell('中位數', s.ms == null ? '—' : ms(s.ms))}${cell('最高', s.max == null ? '—' : ms(s.max))}${cell('抖動', s.jitter == null ? '—' : ms(s.jitter))}${cell('掉包', `${rate && rate < .1 ? '<0.1' : rate.toFixed(rate ? 1 : 0)}%`)}</div>${word ? `<p class="cmpsum">${word}</p>` : ''}<div id="gchart">${gameChart(g)}</div>
+    ${g.troubles.length ? `<ul class="gl2">${g.troubles.slice(-6).reverse().map(t => `<li><span>${clock(t.from)}　${lasted(t.to - t.from + 1000)}</span><b>${CAUSE[t.cause][0]}</b><span class="muted">${t.peak == null ? '完全沒有回應' : `最高 ${ms(t.peak)}`}${t.lost && t.peak != null ? `，掉 ${t.lost}/${t.sent}` : ''}</span></li>`).join('')}</ul>${g.troubles.length > 6 ? `<p class="note">只列出最近 6 段，共 ${g.troubles.length} 段。</p>` : ''}` : ''}` : ''}`;
+  if (html === gameHtml) return; const key = box.contains(document.activeElement) && document.activeElement.dataset.g; box.innerHTML = gameHtml = html; if (key) box.querySelector('[data-g]')?.focus({ preventScroll: true });
+}
+$('#game').addEventListener('click', e => { const b = e.target.closest('[data-g]'); if (b) { b.disabled = true; gameDo('do=' + b.dataset.g); } });
+$('#game').addEventListener('pointermove', e => { const s = e.target.closest('.gc'); if (!s) return; const r = s.querySelector('svg').getBoundingClientRect(); gameAt = Math.max(0, Math.min(.9999, (e.clientX - r.left) / r.width)); $('#gread').innerHTML = gameRead(); });
+$('#game').addEventListener('pointerout', e => { if (e.target.closest('.gc') && !e.relatedTarget?.closest?.('.gc')) { gameAt = null; const x = $('#gread'); if (x) x.innerHTML = gameRead(); } });
 // ---------- 程式連線 ----------
 let apps = null, appTimer = null, appHtml = '', appAll = new Set();
 const appsOn = () => page() === 'lab' && labTab === 'apps';
@@ -753,10 +795,10 @@ function renderApps() {
   const u = apps.udp ?? {}, b = $('#udpgo'), err = u.error ? `UDP：${u.error}　` : '';
   b.disabled = u.state === 'asking'; b.textContent = { asking: '等待權限確認…', on: '停止顯示 UDP' }[u.state] ?? '顯示遊戲連線（UDP）';
   $('#appsum').textContent = err + (u.state === 'on' && !apps.programs.some(p => p.items.some(i => i.udp != null)) ? '正在等待 UDP 資料。' : '') + `${xs.length} 個程式，連到 ${new Set(xs.flatMap(p => p.items.map(i => i.ip))).size} 個位址`;
-  const row = i => `<li><span>${i.trace ? `<button class="lnk" data-ip="${esc(i.ip)}" title="在地球上追蹤路徑">${esc(i.ip)}</button>` : `<span title="路徑追蹤只支援 IPv4">${esc(i.ip)}</span>`}<span class="muted">:${i.port}</span></span><span class="who">${i.lan ? '<span class="muted">區域網路</span>' : i.wait ? '<span class="muted">查詢業者中</span>' : `${i.icon ? logo({ icon: i.icon, name: i.org }) : ''}<span>${esc(i.org ?? '業者不明')}${i.place ? `<span class="muted">　${esc(i.place)}</span>` : ''}${i.host ? `<br><span class="muted host">${esc(i.host)}</span>` : ''}</span>`}</span><span class="muted num">${i.udp != null ? `UDP ${size(i.udp)}/秒` : i.open ? `${i.open} 條` : '連線中'}</span></li>`;
-  const html = xs.map(p => { const all = q || appAll.has(p.name), list = all ? p.items : p.items.slice(0, 5); return `<div class="app"><h3>${esc(p.name)}<span class="muted">${p.pids > 1 ? `${p.pids} 個程序，` : ''}${p.items.length} 個位址</span></h3><ul>${list.map(row).join('')}</ul>${p.items.length > 5 && !q ? `<button class="lnk" data-more="${esc(p.name)}">${all ? '收起' : `顯示其餘 ${p.items.length - 5} 個`}</button>` : ''}</div>`; }).join('') || `<p class="note">${q ? '沒有符合的連線。' : '目前沒有對外連線。'}</p>`;
+  const row = (i, name) => `<li><span>${i.trace ? `<button class="lnk" data-ip="${esc(i.ip)}" title="在地球上追蹤路徑">${esc(i.ip)}</button>` : `<span title="路徑追蹤只支援 IPv4">${esc(i.ip)}</span>`}<span class="muted">:${i.port}</span></span><span class="who">${i.lan ? '<span class="muted">區域網路</span>' : i.wait ? '<span class="muted">查詢業者中</span>' : `${i.icon ? logo({ icon: i.icon, name: i.org }) : ''}<span>${esc(i.org ?? '業者不明')}${i.place ? `<span class="muted">　${esc(i.place)}</span>` : ''}${i.host ? `<br><span class="muted host">${esc(i.host)}</span>` : ''}</span>`}</span><span class="muted num">${i.trace && !i.lan ? `<button class="mon" data-mon="${esc(i.ip)}" data-name="${esc(name)}" aria-label="監測 ${esc(i.ip)}">監測</button> ` : ''}${i.udp != null ? `UDP ${size(i.udp)}/秒` : i.open ? `${i.open} 條` : '連線中'}</span></li>`;
+  const html = xs.map(p => { const all = q || appAll.has(p.name), list = all ? p.items : p.items.slice(0, 5); return `<div class="app"><h3>${esc(p.name)}<span class="muted">${p.pids > 1 ? `${p.pids} 個程序，` : ''}${p.items.length} 個位址</span></h3><ul>${list.map(i => row(i, p.name)).join('')}</ul>${p.items.length > 5 && !q ? `<button class="lnk" data-more="${esc(p.name)}">${all ? '收起' : `顯示其餘 ${p.items.length - 5} 個`}</button>` : ''}</div>`; }).join('') || `<p class="note">${q ? '沒有符合的連線。' : '目前沒有對外連線。'}</p>`;
   if (html === appHtml) return;
-  const f = document.activeElement?.dataset, key = f?.ip ? `[data-ip="${f.ip}"]` : f?.more ? `[data-more="${CSS.escape(f.more)}"]` : null;
+  const f = document.activeElement?.dataset, key = f?.ip ? `[data-ip="${f.ip}"]` : f?.mon ? `[data-mon="${f.mon}"]` : f?.more ? `[data-more="${CSS.escape(f.more)}"]` : null;
   $('#apps').innerHTML = appHtml = html; if (key) $('#apps').querySelector(key)?.focus({ preventScroll: true });
 }
 $('#udpgo').addEventListener('click', async e => { e.target.disabled = true; try { await api(`/api/programs/udp?on=${+(apps?.udp?.state !== 'on')}`, { method: 'POST' }); } catch (x) { $('#appsum').textContent = x.message; } setTimeout(loadApps, 300); });
@@ -764,7 +806,7 @@ try { $('#appsort').value = localStorage.getItem('appsort') ?? ''; } catch { /* 
 if ($('#appsort').selectedIndex < 0) $('#appsort').value = '';
 $('#appsort').addEventListener('change', e => { try { localStorage.setItem('appsort', e.target.value); } catch { /* 同上 */ } renderApps(); });
 $('#appq').addEventListener('input', renderApps); $('#applan').addEventListener('change', renderApps);
-$('#apps').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.ip) return openService('ip:' + b.dataset.ip); const n = b.dataset.more; appAll.has(n) ? appAll.delete(n) : appAll.add(n); renderApps(); });
+$('#apps').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.ip) return openService('ip:' + b.dataset.ip); if (b.dataset.mon) return void gameDo(`ip=${b.dataset.mon}&name=${encodeURIComponent(b.dataset.name)}`).then(() => $('#game').scrollIntoView({ block: 'center' })); const n = b.dataset.more; appAll.has(n) ? appAll.delete(n) : appAll.add(n); renderApps(); });
 $('#labtabs').addEventListener('click', e => { const b = e.target.closest('[data-b]'); if (!b) return; localStorage.setItem('labtab', labTab = b.dataset.b); showLab(); });
 showLab();
 const OUT = { checkup: '#chk', speed: '#spd', webpage: '#pg', game: '#gm', dnsbest: '#db', ipv6: '#v6' };
@@ -871,6 +913,8 @@ async function loadMap() {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
     map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false);
+    // 路網約需 0.2 秒建立，等畫面先出來
+    setTimeout(() => { try { net = network(m.cables, land); drawRoute(false); } catch { /* 沒有路網時仍以弧線表示 */ } }, 600);
   } catch { setTimeout(loadMap, 5000); }
 }
 const cableFaults = id => (state?.faults?.faults ?? []).filter(f => f.mapId === id);
