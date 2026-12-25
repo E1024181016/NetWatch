@@ -4,6 +4,7 @@ use crate::blocking;
 use include_dir::{include_dir, Dir};
 use serde_json::{json, Value};
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 static PUBLIC: Dir = include_dir!("$CARGO_MANIFEST_DIR/public");
@@ -20,7 +21,7 @@ static TRACING: AtomicBool = AtomicBool::new(false);
 struct Done<F: Fn()>(F);
 impl<F: Fn()> Drop for Done<F> { fn drop(&mut self) { (self.0)() } }
 
-pub fn handle(e: &Engine, post: bool, url: &str) -> Reply {
+pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
     let Ok(u) = url::Url::parse("http://x").and_then(|b| b.join(url)) else { return err(400, "url") };
     let q = |k: &str| u.query_pairs().find(|x| x.0 == k).map(|x| x.1.into_owned());
     match (post, u.path()) {
@@ -35,6 +36,12 @@ pub fn handle(e: &Engine, post: bool, url: &str) -> Reply {
             json_out(200, &e.check_domain(&d))
         }
         (true, "/api/svcpath") => e.service_path(&match q("target") { Some(t) => match crate::routes::clean_target(&t) { Ok(t) => format!("ip:{t}"), Err(x) => return err(400, x) }, None => q("id").filter(|i| !i.starts_with("ip:")).unwrap_or_default() }, q("fresh").is_some()).map_or_else(|| err(404, "找不到目的地"), |v| json_out(200, &v)),
+        (true, "/api/mine") => e.add_mine(&q("target").unwrap_or_default(), &q("name").unwrap_or_default()).map_or_else(|x| err(400, &x), |v| json_out(200, &v)),
+        (true, "/api/mine/remove") => if e.remove_mine(&q("id").unwrap_or_default()) { json_out(200, &json!({})) } else { err(404, "找不到這個目標") },
+        (false, "/api/stats") => json_out(200, &e.stats(q("days").and_then(|d| d.parse().ok()).unwrap_or(7))),
+        (false, "/api/lab") => json_out(200, &e.lab_view()),
+        (true, p @ ("/api/checkup" | "/api/speed")) => if if p == "/api/speed" { e.start_speed() } else { e.start_check() } { json_out(200, &e.lab_view()) } else { err(409, "目前無法開始：另一項檢測還在進行，或沒有網路") },
+        (true, "/api/lab/stop") => { e.stop_lab(); json_out(200, &json!({})) }
         (true, "/api/trace") => {
             if TRACING.swap(true, Ordering::SeqCst) { return err(429, "已有路由追蹤進行中，請稍候"); }
             let _d = Done(|| TRACING.store(false, Ordering::SeqCst));

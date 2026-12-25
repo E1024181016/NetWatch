@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tiny_http::{Header, Method, Request, Response, Server};
 
 fn loopback(h: &str) -> bool { crate::re!(r"^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$").is_match(h) }
-fn route(e: &Engine, r: &Request, guard: bool) -> Reply {
+fn route(e: &Arc<Engine>, r: &Request, guard: bool) -> Reply {
     let h = |n: &str| r.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(n)).map_or("", |h| h.value.as_str());
     // 防 DNS rebinding 與跨站請求
     if guard && !loopback(h("host")) { return err(403, "host"); }

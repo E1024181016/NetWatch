@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
+mod lab;
+
 
 pub enum Note { Event { level: String, title: String, detail: String }, Status { level: String, title: String } }
 
@@ -42,6 +44,7 @@ pub struct Engine {
     pub cfg: Config, pub db: Db, targets: Vec<Target>, resolvers: Mutex<Arc<Vec<Resolver>>>, checkers: Vec<Resolver>,
     m: Mutex<Mem>, notify: Box<dyn Fn(Note) + Send + Sync>,
     svc_want: Mutex<String>, svc_run: Mutex<()>, svc_cache: Mutex<HashMap<String, Value>>,
+    lab: lab::Lab,
 }
 
 fn logo(id: Option<&str>) -> Option<&str> { id.filter(|i| crate::http::has_icon(i)) }
@@ -80,7 +83,8 @@ impl Engine {
         for k in SOURCES { if let Some((v, ts)) = db.get::<Value>(&format!("src:{k}")) { m.src.insert(k, Src { data: Some(Arc::new(v)), ts: Some(ts), error: None }); } }
         let checkers = cfg.dns.resolvers.iter().chain(&cfg.blocking.extra_resolvers).cloned().collect();
         let targets = cfg.regions.iter().flat_map(|r| r.targets.clone()).collect();
-        Arc::new(Engine { cfg, db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
+        let lab = lab::Lab::load(&db);
+        Arc::new(Engine { cfg, lab, db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -182,19 +186,25 @@ impl Engine {
         if let Some(ip) = got && m.ips.insert(t.id.clone(), ip.clone()).as_ref() != Some(&ip) { self.db.set("ips", &m.ips); }
         m.ips.get(&t.id).cloned() // 解析失敗沿用舊 IP，讓 DNS 問題不會被當成斷線
     }
+    fn quiet(&self) -> bool { self.lab.quiet.load(std::sync::atomic::Ordering::SeqCst) }
     fn probe_round(&self) {
+        if self.quiet() { return; }
         let (t0, net) = (now(), self.db.net());
-        let (gw, rows) = std::thread::scope(|s| {
+        let (gw, rows, mine) = std::thread::scope(|s| {
             let g = s.spawn(|| { let ip = os::default_gateway(); (ip.map(|i| i.to_string()), ip.map(|i| os::echo(i, 128, 1500).is_some_and(|e| e.end))) });
+            let my = s.spawn(|| self.probe_mine());
             let rows = par(&self.targets, |t| (t.id.as_str(), self.target_ip(t).map_or(Probe { rtt: None, sent: 2, lost: 2 }, |ip| probes::probe_target(&ip, t.port.unwrap_or(443)))));
-            (g.join().unwrap_or_default(), rows)
+            (g.join().unwrap_or_default(), rows, my.join().unwrap_or_default())
         });
         // 電腦睡眠後喚醒會讓整回合假性逾時，直接捨棄
         if now() - t0 > 60_000 { return log!("探測回合過久（可能剛從睡眠喚醒），捨棄"); }
-        if self.db.net() != net { return; } // 量測中途換了網路
+        if self.db.net() != net || self.quiet() { return; } // 量測中途換了網路，或開始測速
+        let mut rows = rows;
+        rows.extend(mine.iter().map(|(id, p)| (id.as_str(), p.clone())));
         { let mut m = lock(&self.m); m.gateway = gw; for (id, r) in &rows { if r.rtt.is_none() { m.resolved.remove(*id); } } }
         self.db.add_probes(t0, &rows);
         self.evaluate();
+        self.mine_alerts();
     }
     fn resolver_ip(&self, r: &Resolver) -> Option<String> {
         if r.ip.is_some() { return r.ip.clone(); }
@@ -204,18 +214,20 @@ impl Engine {
         Some(ip)
     }
     fn dns_round(&self) {
+        if self.quiet() { return; }
         let (t0, net, list) = (now(), self.db.net(), self.resolvers());
         let rows = par(&list, |r| {
             let miss = || probes::DnsRow { total: 1, failed: vec![r.zone.clone()], ..Default::default() };
             let ip = self.resolver_ip(r);
             (r.id.as_str(), if r.group != "auth" { ip.map_or_else(miss, |ip| probes::probe_resolver(&ip, &self.cfg.dns.domains)) } else { ip.map_or_else(miss, |ip| probes::probe_authoritative(&ip, &r.zone)) })
         });
-        if now() - t0 > 60_000 || self.db.net() != net { return; }
+        if now() - t0 > 60_000 || self.db.net() != net || self.quiet() { return; }
         self.db.add_dns(t0, &rows);
         self.evaluate();
     }
     fn baselines(&self) {
-        let b = self.targets.iter().map(|t| (t.id.clone(), self.db.probe_baseline(&t.id))).collect();
+        let mine = self.mine();
+        let b = self.targets.iter().map(|t| &t.id).chain(mine.iter().map(|t| &t.id)).map(|id| (id.clone(), self.db.probe_baseline(id))).collect();
         let d = self.resolvers().iter().map(|r| (r.id.clone(), self.db.dns_baseline(&r.id))).collect();
         let mut m = lock(&self.m);
         (m.base, m.dns_base) = (b, d);
@@ -244,6 +256,8 @@ impl Engine {
             "regions": regions.iter().map(|(r, s, ts)| json!({ "id": r.id, "name": r.name, "domestic": r.domestic, "state": s,
                 "targets": ts.iter().map(|(t, e)| with(json!({ "id": t.id, "name": t.name, "icon": logo(t.icon.as_deref()), "host": t.host, "ip": m.ips.get(&t.id) }), json!(e))).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             "dns": dns.iter().map(|(r, e)| with(json!({ "id": r.id, "name": r.name, "ip": r.ip.as_ref().or(m.auth.get(&r.id)).map(|i| bare(i)), "group": r.group, "icon": logo(r.icon.as_deref()), "system": r.system }), json!(e))).collect::<Vec<_>>() });
+        let mut state = state;
+        state["mine"] = json!(self.mine_view(&m, since));
         m.state = state;
         (self.notify)(Note::Status { level: v.level.into(), title: v.title.clone() });
 
@@ -368,10 +382,11 @@ impl Engine {
         self.emit_all(alerts);
     }
     fn service_round(&self) {
+        if self.quiet() { return; }
         let (t0, net, mut rows) = (now(), self.db.net(), vec![]);
         // 分批進行，避免同時建立大量連線而干擾延遲量測
         for b in self.cfg.services.chunks(7) { rows.extend(par(b, |s| (s.id.as_str(), services::visit(&s.host, s.path.as_deref().unwrap_or("/"), secs(8), false).row))); }
-        if now() - t0 > 90_000 || self.db.net() != net { return; }
+        if now() - t0 > 90_000 || self.db.net() != net || self.quiet() { return; }
         self.db.add_svc(t0, &rows);
         self.view_services(true);
     }
@@ -530,7 +545,7 @@ impl Engine {
     pub fn history(&self, hours: i64) -> Value {
         let h = hours.clamp(1, 720);
         let (bucket, since) = ((self.cfg.probe_interval_sec as i64 * 1000).max(h * 20_000), now() - h * 3_600_000);
-        json!({ "since": since, "bucket": bucket, "series": self.targets.iter().map(|t| (t.id.clone(), Value::Array(self.db.history(&t.id, since, bucket)))).collect::<serde_json::Map<_, _>>() })
+        json!({ "since": since, "bucket": bucket, "series": self.targets.iter().map(|t| &t.id).chain(self.mine().iter().map(|t| &t.id)).map(|id| (id.clone(), Value::Array(self.db.history(id, since, bucket)))).collect::<serde_json::Map<_, _>>() })
     }
     pub fn map(&self) -> Value {
         let d = Self::data(&lock(&self.m), "cables");

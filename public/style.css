@@ -62,8 +62,8 @@ a{color:var(--glow)}
 .fault{padding:12px 0;border-top:1px solid var(--grid)}.fault .row{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .fault ul{margin:4px 0 0;padding:0;list-style:none;font-size:14px}.fault li{margin-top:4px}
 .sub{font-size:14px;color:var(--glow);margin:14px 0 6px;font-weight:600}
-#regions{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px}#regions .panel{margin:0;--k:9px;--c:var(--axis)}
-#regions .panel[data-s=down]{--c:var(--critical)}#regions .panel[data-s=degraded]{--c:var(--serious)}#regions .panel[data-s=partial]{--c:var(--warning)}
+.regs,#regions{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px}:is(.regs,#regions) .panel{margin:0;--k:9px;--c:var(--axis)}
+:is(.regs,#regions) .panel[data-s=down]{--c:var(--critical)}:is(.regs,#regions) .panel[data-s=degraded]{--c:var(--serious)}#regions .panel[data-s=partial]{--c:var(--warning)}
 .rh{display:flex;justify-content:space-between;align-items:center}
 .keys{display:flex;flex-direction:column;font-size:14px;margin:8px 0 4px;min-height:80px}
 .keys button{display:flex;align-items:center;gap:8px;text-align:left;padding:1px 0;color:var(--ink2)}.keys button:hover .nm{color:var(--glow);text-decoration:underline}
@@ -96,7 +96,7 @@ footer{padding-bottom:32px}
 @media(max-width:960px){.mapsec,.two{grid-template-columns:minmax(0,1fr)}.side{height:auto;min-height:0}#glance{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1200px){#map{height:clamp(300px,calc(100vh - 444px),900px)}}
 @media(max-width:960px){header{grid-template-columns:minmax(0,1fr) auto}#meta{grid-column:2}#verdict{grid-column:1/-1;grid-row:2}#map{height:460px}#traffic{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:480px){.tf svg{width:90px}header,main{padding-inline:12px}#regions,#svclist{grid-template-columns:minmax(0,1fr)}#map{height:360px}#verdict p{display:none}#nav a{padding:8px 12px;font-size:15px}#glance{gap:8px}#glance a{padding:5px 10px}#meta{font-size:11.5px}#meta{white-space:normal;text-align:right}}
+@media(max-width:480px){.tf svg{width:90px}header,main{padding-inline:12px}.regs,#regions,#svclist{grid-template-columns:minmax(0,1fr)}#map{height:360px}#verdict p{display:none}#nav a{padding:8px 12px;font-size:15px}#glance{gap:8px}#glance a{padding:5px 10px}#meta{font-size:11.5px}#meta{white-space:normal;text-align:right}}
 @media(prefers-reduced-motion:reduce){body::before{transition:none}}
 
 /* ========== 全息風格 ==========
@@ -154,6 +154,22 @@ footer{padding-bottom:32px}
 #ipform{margin-top:0}
 .hops .no{min-width:1.5em;color:var(--ink2);font-size:13px;font-variant-numeric:tabular-nums}
 
+/* ========== 自訂目標、統計、檢測 ========== */
+[hidden]{display:none!important}
+#nav i{font-style:normal}
+:is(#blkform,#ipform,#mineform) input{flex:1;min-width:0;padding:9px 12px;font:inherit;color:var(--ink);background:var(--plane);border:1px solid var(--axis)}#mineform input:focus{outline:2px solid var(--glow)}
+#mineform{display:flex;gap:8px;max-width:760px}#mineform #minen{flex:0 1 200px}
+#mineform button,.go{padding:7px 18px;border:1px solid var(--glow);color:var(--glow);white-space:nowrap}:is(#mineform button,.go):hover{background:rgba(76,201,255,.12)}:is(#mineform button,.go):disabled{opacity:.5;cursor:default}
+#minelist{margin-top:14px}.mt{display:flex;flex-wrap:wrap;gap:0 12px;align-items:baseline;margin:6px 0}.mt b{font-size:22px;font-variant-numeric:tabular-nums}.mt .muted{font-size:13px;overflow-wrap:anywhere}.rh{gap:10px}.rh h3{overflow-wrap:anywhere}.acts{width:max-content;max-width:100%}#minelist .acts{margin:10px 0 0}
+#statsel{font:inherit;font-size:14px;color:var(--ink);background:var(--plane);border:1px solid var(--axis);padding:5px 8px;max-width:100%}
+.heat{display:grid;grid-template-columns:44px repeat(24,minmax(0,1fr));gap:2px;margin:10px 0;align-items:center}.heat i{height:clamp(13px,1.6vw,20px)}.heat i:hover{outline:2px solid var(--glow)}.hd,.hh{font-size:12px;line-height:1;color:var(--ink2);font-variant-numeric:tabular-nums}.hh{grid-column:span 3;padding-bottom:3px}
+.h0{background:#14405f}.h1{background:#2472b0}.h2{background:#5db1f5}.h3{background:#cfe8ff}.hx{background:var(--critical)}.hn{box-shadow:inset 0 0 0 1px var(--grid)}.sw{width:14px;height:14px}
+#statlist tr.on td{background:rgba(76,201,255,.1)}#statlist td:last-child,#statlist th:last-child{padding-right:6px}#statlist .muted{font-size:12.5px}
+.even{grid-template-columns:repeat(2,minmax(0,1fr))}.even .panel{align-self:start}
+.res{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;margin:14px 0 4px;padding:12px;border:1px solid var(--rc);background:color-mix(in srgb,var(--rc) 9%,transparent)}.res strong{font-size:18px;line-height:1.2}.res p{margin:4px 0 0}.res[data-lv=good]{--rc:var(--good)}.res[data-lv=warning]{--rc:var(--warning)}.res[data-lv=serious]{--rc:var(--serious)}.res[data-lv=critical]{--rc:var(--critical)}
+.step{color:var(--glow)}.lines td:first-child{width:28px}.lines .muted{font-size:13px}
+.sps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}.sp{padding:12px;border:1px solid var(--border);display:grid}.sp.now{border-color:var(--glow)}.sp b{font-size:28px;line-height:1.3;font-variant-numeric:tabular-nums}.sp span{font-size:14px;min-height:1.5em}
+
 /* ========== 窄畫面：文字換行，不截斷 ========== */
 .tf .muted,#glance span:last-child{white-space:normal;overflow:visible}.tf .muted{flex-basis:380px}
 .tf svg{margin-left:auto}td code,td span{overflow-wrap:anywhere}
@@ -163,7 +179,9 @@ header{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px}#meta{
 #style{grid-area:2/2;align-self:start;justify-self:end;margin-top:3px;z-index:1}
 [data-style=holo] #verdict::before,[data-style=holo] #verdict::after{top:4px;margin-top:0}[data-style=holo] #verdict p{margin-top:5px}
 }
+@media(max-width:960px){.even{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){
+#nav i{display:none}#mineform{flex-wrap:wrap}#mineform #mineq{flex:1 0 100%}#mineform #minen{flex:1 1 0}.heat{grid-template-columns:36px repeat(24,minmax(0,1fr));gap:1px}.sp b{font-size:23px}
 header{position:relative}#blkout td:nth-child(2){white-space:nowrap}
 #nav{gap:0;justify-content:space-between}#nav a{padding:8px 5px;font-size:14px}#nav b{margin-left:4px;min-width:17px;padding:0 4px;font-size:12px;line-height:18px}
 #glance a{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 9px;align-content:center}#glance span:last-child{grid-column:1/-1;line-height:1.45}

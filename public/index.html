@@ -13,7 +13,7 @@
   <div id="verdict" role="status" aria-live="polite"></div>
   <button id="style" type="button">風格：<b>經典</b></button>
   <nav id="nav" aria-label="分類">
-    <a href="#overview">總覽</a><a href="#services">服務障礙<b></b></a><a href="#latency">區域延遲<b></b></a><a href="#dns">DNS<b></b></a><a href="#events">事件<b></b></a>
+    <a href="#overview">總覽</a><a href="#services">服務<i>障礙</i><b></b></a><a href="#latency"><i>區域</i>延遲<b></b></a><a href="#dns">DNS<b></b></a><a href="#stats">統計</a><a href="#lab">檢測</a><a href="#events">事件<b></b></a>
   </nav>
 </header>
 <main>
@@ -47,10 +47,15 @@
   </div>
   <div data-page="latency" hidden>
   <section>
-    <div class="head"><h2>各區域延遲</h2>
+    <div class="head"><div class="seg" id="lattabs"><button data-l="regions" aria-pressed="true">各區域</button><button data-l="mine" aria-pressed="false">我的目標</button></div>
       <div class="seg" id="ranges"><button data-h="1">1 小時</button><button data-h="6" aria-pressed="true">6 小時</button><button data-h="24">24 小時</button><button data-h="168">7 天</button></div>
     </div>
     <div id="regions"></div>
+    <div id="mine" hidden>
+      <form id="mineform"><input id="mineq" aria-label="要監測的 IP 或網域" placeholder="IP 或網域，可加連接埠" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2000"><input id="minen" aria-label="名稱，可不填" placeholder="名稱（可不填）" autocomplete="off" maxlength="30"><button>加入</button></form>
+      <p class="note" id="minemsg" aria-live="polite">例如 192.168.1.10、mc.example.com:25565。每 30 秒量一次，連續 3 次沒有回應時通知。</p>
+      <div id="minelist" class="regs"></div>
+    </div>
   </section>
   </div>
   <div data-page="dns" hidden>
@@ -68,6 +73,18 @@
     <section class="two">
       <div class="panel"><h2>DNS 解析器</h2><div id="dnslist" class="scroll"></div></div>
       <div class="panel" style="align-self:start"><h2>外界看台灣網路</h2><p class="note">由國外觀測台灣對外的路由與網段存活數，大規模斷網時會明顯下降。</p><div id="ioda"></div></div>
+    </section>
+  </div>
+  <div data-page="stats" hidden>
+    <section class="two">
+      <div class="panel" style="align-self:start"><div class="head"><h2>每小時延遲</h2><div class="tools"><select id="statsel" aria-label="要查看的目標"></select><div class="seg" id="statdays"><button data-d="7" aria-pressed="true">7 天</button><button data-d="30" aria-pressed="false">30 天</button></div></div></div><div id="heat"></div></div>
+      <div class="panel" style="align-self:start"><h2>可用率與斷線</h2><p class="note">點選名稱可查看它每小時的變化。只計算 NetWatch 執行中的時間；連續 3 次沒有回應算一次斷線。</p><div id="statlist"></div></div>
+    </section>
+  </div>
+  <div data-page="lab" hidden>
+    <section class="two even">
+      <div class="panel"><div class="head"><h2>網路體檢</h2><button class="go" id="chkgo">開始檢查</button></div><p class="note">由近到遠檢查路由器、電信商、台灣境內、DNS 與海外，找出慢在哪一段，約需 15 秒。</p><div id="chk" aria-live="polite"></div></div>
+      <div class="panel"><div class="head"><h2>網速測試</h2><button class="go" id="spdgo">開始測速</button></div><p class="note" id="spdnote"></p><div id="spd"></div></div>
     </section>
   </div>
   <div data-page="events" hidden>

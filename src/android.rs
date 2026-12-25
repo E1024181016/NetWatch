@@ -2,6 +2,7 @@
 #![cfg(target_os = "android")]
 mod analyze;
 mod blocking;
+mod checkup;
 mod config;
 mod db;
 mod dnspath;
@@ -13,6 +14,8 @@ mod probes;
 mod routes;
 mod services;
 mod sources;
+mod speed;
+mod stats;
 mod tables;
 mod traffic;
 mod util;

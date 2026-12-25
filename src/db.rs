@@ -2,6 +2,7 @@ use crate::analyze::Baseline;
 use crate::blocking::Listed;
 use crate::probes::{DnsRow, Probe};
 use crate::services::SvcRow;
+use crate::stats;
 use crate::util::{lock, now, DAY};
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde::{de::DeserializeOwned, Serialize};
@@ -80,6 +81,9 @@ impl Db {
         self.all("SELECT ts/?1*?1 AS t, AVG(rtt), 1.0*SUM(lost)/SUM(sent) FROM probe WHERE target=?2 AND ts>?3 GROUP BY t ORDER BY t", params![bucket, self.key(id), since],
             |r| Ok(json!([r.get::<_, i64>(0)?, r.get::<_, Option<f64>>(1)?.map(|x| (x * 10.0).round() / 10.0), (r.get::<_, f64>(2)? * 100.0).round() / 100.0])))
     }
+    pub fn probe_rows(&self, id: &str, since: i64) -> Vec<stats::Row> { self.all("SELECT ts, rtt, sent, lost FROM probe WHERE target=? AND ts>=? ORDER BY ts", params![self.key(id), since], |r| Ok(stats::Row { ts: r.get(0)?, rtt: r.get(1)?, sent: r.get(2)?, lost: r.get(3)? })) }
+    /// 刪除一個目標在各個網路的量測紀錄；代號為隨機產生，不會與其他目標同尾
+    pub fn forget(&self, id: &str) { self.run("DELETE FROM probe WHERE substr(target, -length(?1))=?1", [id]); }
     pub fn event(&self, level: &str, title: &str, detail: &str) { self.run("INSERT INTO events(ts,level,title,detail) VALUES(?,?,?,?)", params![now(), level, title, detail]); }
     pub fn events(&self, n: i64) -> Vec<Value> { self.all("SELECT id, ts, level, title, detail FROM events ORDER BY id DESC LIMIT ?", [n], |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "ts": r.get::<_, i64>(1)?, "level": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "detail": r.get::<_, Option<String>>(4)?.unwrap_or_default() }))) }
     pub fn get<T: DeserializeOwned>(&self, k: &str) -> Option<(T, i64)> {

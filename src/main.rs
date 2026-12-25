@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod analyze;
 mod blocking;
+mod checkup;
 mod config;
 mod db;
 mod desktop;
@@ -14,6 +15,8 @@ mod routes;
 mod serve;
 mod services;
 mod sources;
+mod speed;
+mod stats;
 mod tables;
 mod traffic;
 mod util;
