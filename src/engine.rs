@@ -107,6 +107,7 @@ impl Engine {
         self.repeat("清理", 60, 6 * 3600, |e| e.db.prune(e.cfg.retention_days));
         self.repeat("延遲", 0, c.probe_interval_sec, |e| e.probe_round());
         self.repeat("DNS", 0, c.dns_interval_sec, |e| e.dns_round());
+        self.repeat("IPv6", 8, 60, |e| e.v6_round());
         self.repeat("流量", 0, 10, |e| e.usage_round());
         if !c.services.is_empty() {
             self.repeat("服務", 2, c.service_interval_sec, |e| e.service_round());

@@ -1,7 +1,7 @@
 //! 使用者自訂的監測目標、歷史統計、一鍵體檢與網速測試
 use super::*;
 use crate::checkup::{self, Facts, Line, Sample};
-use crate::{games, speed, stats, webpage};
+use crate::{dnsbest, games, ipv6, speed, stats, webpage};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,7 +21,9 @@ pub struct Lab {
     /// 測速期間暫停例行量測，避免把自己造成的延遲當成異常
     pub quiet: AtomicBool,
     running: AtomicBool, cancel: AtomicBool,
-    check: Mutex<Value>, speed: Mutex<Value>, page: Mutex<Value>, game: Mutex<Value>,
+    check: Mutex<Value>, speed: Mutex<Value>, page: Mutex<Value>, game: Mutex<Value>, dns: Mutex<Value>,
+    /// 定期檢查與手動檢查不同時進行
+    v6: Mutex<()>, v6_busy: AtomicBool,
     /// 同時選多個國家時依序查詢
     country: Mutex<()>,
     filling: Mutex<HashSet<String>>,
@@ -30,7 +32,7 @@ pub struct Lab {
 impl Lab {
     pub fn load(db: &Db) -> Lab {
         let get = |k| db.get::<Value>(k).map_or(Value::Null, |x| x.0);
-        Lab { mine: Mutex::new(Arc::new(db.get("mine").map(|x| x.0).unwrap_or_default())), down: Mutex::new(db.get("mineDown").map(|x| x.0).unwrap_or_default()), check: Mutex::new(get("check")), speed: Mutex::new(get("speed")), page: Mutex::new(get("page")), game: Mutex::new(get("game")), ..Default::default() }
+        Lab { mine: Mutex::new(Arc::new(db.get("mine").map(|x| x.0).unwrap_or_default())), down: Mutex::new(db.get("mineDown").map(|x| x.0).unwrap_or_default()), check: Mutex::new(get("check")), speed: Mutex::new(get("speed")), page: Mutex::new(get("page")), game: Mutex::new(get("game")), dns: Mutex::new(get("dnsBest")), ..Default::default() }
     }
 }
 /// 「主機:連接埠」、IP、網域或網址；網址沒寫連接埠時依通訊協定決定
@@ -205,7 +207,7 @@ impl Engine {
 
     // ---------- 體檢與測速 ----------
     pub fn lab_view(&self) -> Value {
-        json!({ "running": self.lab.running.load(SeqCst), "check": *lock(&self.lab.check), "speed": *lock(&self.lab.speed), "speeds": self.db.get::<Value>("speeds").map_or(json!([]), |x| x.0), "metered": os::metered(), "page": *lock(&self.lab.page), "game": *lock(&self.lab.game),
+        json!({ "running": self.lab.running.load(SeqCst), "check": *lock(&self.lab.check), "speed": *lock(&self.lab.speed), "speeds": self.db.get::<Value>("speeds").map_or(json!([]), |x| x.0), "metered": os::metered(), "page": *lock(&self.lab.page), "game": *lock(&self.lab.game), "dns": *lock(&self.lab.dns), "v6": self.v6_view(),
             "games": games::GAMES.iter().map(|g| json!({ "id": g.id, "name": g.name, "note": g.note })).collect::<Vec<_>>(),
             "nodes": speed::NODES.iter().map(|n| json!({ "id": n.id, "name": n.name, "org": n.org, "group": n.group, "up": n.uploads() })).collect::<Vec<_>>() })
     }
@@ -217,7 +219,7 @@ impl Engine {
         std::thread::spawn(move || {
             let _free = Free(&e.lab);
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&e))).is_err() {
-                for x in [&e.lab.check, &e.lab.speed, &e.lab.page, &e.lab.game] { let mut v = lock(x); if v["running"] == true { *v = json!({ "at": now(), "error": "檢測時發生錯誤，請再試一次" }); } }
+                for x in [&e.lab.check, &e.lab.speed, &e.lab.page, &e.lab.game, &e.lab.dns] { let mut v = lock(x); if v["running"] == true { *v = json!({ "at": now(), "error": "檢測時發生錯誤，請再試一次" }); } }
             }
         });
         true
@@ -226,6 +228,47 @@ impl Engine {
     pub fn start_speed(self: &Arc<Self>, node: &'static speed::Node) -> bool { self.begin(move |e| e.speed_test(node)) }
     pub fn start_page(self: &Arc<Self>, url: url::Url, bare: bool) -> bool { self.begin(move |e| e.page_test(&url, bare)) }
     pub fn start_game(self: &Arc<Self>, g: &'static games::Game) -> bool { self.begin(move |e| e.game_test(g)) }
+    pub fn start_dns(self: &Arc<Self>) -> bool { self.begin(|e| e.dns_test()) }
+    pub fn start_v6(self: &Arc<Self>) -> bool {
+        self.begin(|e| {
+            struct Done<'a>(&'a AtomicBool);
+            impl Drop for Done<'_> { fn drop(&mut self) { self.0.store(false, SeqCst); } }
+            e.lab.v6_busy.store(true, SeqCst);
+            let _done = Done(&e.lab.v6_busy);
+            e.v6_check();
+        })
+    }
+    fn dns_test(&self) {
+        let show = |step: &str| *lock(&self.lab.dns) = json!({ "running": true, "step": step });
+        let v = dnsbest::run(&os::system_resolvers(), show);
+        self.finish(&self.lab.dns, "dnsBest", v);
+    }
+    fn v6_view(&self) -> Value {
+        let s: Option<ipv6::State> = self.db.get(&self.db.key("ipv6")).map(|x| x.0);
+        let ok = s.as_ref().map(|s| (s.log.iter().filter(|x| x.1).count(), s.log.len()));
+        json!({ "running": self.lab.v6_busy.load(SeqCst), "last": s.map(|s| json!({ "at": s.at, "kind": s.kind, "rows": s.rows, "result": ipv6::judge(&s), "ok": ok })) })
+    }
+    fn v6_check(&self) {
+        let _one = lock(&self.lab.v6);
+        let (net, key) = (self.db.net(), self.db.key("ipv6"));
+        let new = ipv6::measure(now(), &os::system_resolvers());
+        if self.db.net() != net { return; } // 量測中途換了網路
+        let old: ipv6::State = self.db.get(&key).map(|x| x.0).unwrap_or_default();
+        let (s, change) = ipv6::step(&old, new);
+        let f = ipv6::judge(&s);
+        self.db.set(&key, &s);
+        match change {
+            Some(ipv6::Change::Down) => self.emit("warning", "IPv6 連線故障", &format!("IPv4 正常。{}", f.detail)),
+            Some(ipv6::Change::Up) => self.emit("good", "IPv6 連線恢復", &f.detail),
+            None => {}
+        }
+    }
+    /// 平常 5 分鐘一次；連不上時每分鐘再確認
+    pub(super) fn v6_round(&self) {
+        if self.quiet() { return; }
+        let last = self.db.get::<ipv6::State>(&self.db.key("ipv6")).map(|x| x.0);
+        if last.is_none_or(|s| now() - s.at >= if s.fails > 0 { 55_000 } else { 295_000 }) { self.v6_check(); }
+    }
     /// 結果寫入記憶體與資料庫，補上時間與網路名稱
     fn finish(&self, slot: &Mutex<Value>, key: &str, mut v: Value) {
         (v["at"], v["net"]) = (json!(now()), json!(self.net_name()));

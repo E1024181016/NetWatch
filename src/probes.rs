@@ -33,6 +33,7 @@ pub const A: u16 = 1;
 pub const NS: u16 = 2;
 pub const PTR: u16 = 12;
 pub const TXT: u16 = 16;
+pub const AAAA: u16 = 28;
 const RCODES: [&str; 6] = ["NOERROR", "FORMERR", "SERVFAIL", "NXDOMAIN", "NOTIMP", "REFUSED"];
 
 pub fn encode_query(id: u16, name: &str, typ: u16, class: u16, recurse: bool) -> Vec<u8> {
@@ -47,7 +48,7 @@ pub fn encode_query(id: u16, name: &str, typ: u16, class: u16, recurse: bool) ->
     b
 }
 #[derive(Debug, Clone, Default)]
-pub struct Answer { pub id: u16, pub rcode: u8, pub truncated: bool, pub a: Vec<Ipv4Addr>, pub txt: Vec<String>, pub ptr: Vec<String> }
+pub struct Answer { pub id: u16, pub rcode: u8, pub truncated: bool, pub a: Vec<Ipv4Addr>, pub aaaa: Vec<std::net::Ipv6Addr>, pub txt: Vec<String>, pub ptr: Vec<String> }
 
 fn u16at(b: &[u8], o: usize) -> Option<u16> { Some(u16::from_be_bytes([*b.get(o)?, *b.get(o + 1)?])) }
 fn skip_name(b: &[u8], mut o: usize) -> Option<usize> {
@@ -83,6 +84,7 @@ pub fn decode(b: &[u8]) -> Option<Answer> {
             let d = b.get(o..o + len)?;
             match typ {
                 A if len == 4 => r.a.push(Ipv4Addr::new(d[0], d[1], d[2], d[3])),
+                AAAA if len == 16 => r.aaaa.push(<[u8; 16]>::try_from(d).ok()?.into()),
                 PTR => r.ptr.push(read_name(b, o)?),
                 TXT => {
                     let (mut p, mut s) = (0, Vec::<u8>::new());
@@ -202,6 +204,14 @@ mod tests {
         assert!(decode(&[0, 1]).is_none());
         for n in 12..b.len() { decode(&b[..n]); } // 任何截斷都不可當掉
         assert!(is_bogon("10.1.1.1") && is_bogon("198.18.0.5") && !is_bogon("8.8.8.8"));
+    }
+    #[test]
+    fn ipv6_answer() {
+        let mut b = encode_query(7, "a.tw", AAAA, 1, true);
+        b.extend([0xc0, 12, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16, 0x20, 1, 0xb0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        b[2] = 0x81; b[7] = 1;
+        assert_eq!(decode(&b).unwrap().aaaa[0].to_string(), "2001:b000::1");
+        for n in 12..b.len() { decode(&b[..n]); }
     }
     #[test]
     fn txt_and_damaged() {

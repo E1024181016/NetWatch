@@ -44,6 +44,8 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
         (false, "/api/country") => e.country(&q("id").unwrap_or_default()).map_or_else(|x| err(502, &x), |v| json_out(200, &v)),
         (true, p @ ("/api/checkup" | "/api/speed")) => if match (p, crate::speed::node(&q("node").unwrap_or("auto".into()))) { ("/api/checkup", _) => e.start_check(), (_, Some(n)) => e.start_speed(n), _ => return err(400, "沒有這個測速點") } { json_out(200, &e.lab_view()) } else { err(409, BUSY) },
         (true, "/api/webpage") => match crate::webpage::parse(&q("url").unwrap_or_default()) { Err(x) => err(400, x), Ok((u, bare)) => if e.start_page(u, bare) { json_out(200, &e.lab_view()) } else { err(409, BUSY) } },
+        (true, "/api/dnsbest") => if e.start_dns() { json_out(200, &e.lab_view()) } else { err(409, BUSY) },
+        (true, "/api/ipv6") => if e.start_v6() { json_out(200, &e.lab_view()) } else { err(409, BUSY) },
         (true, "/api/game") => match crate::games::game(&q("id").unwrap_or_default()) { None => err(400, "沒有這個遊戲"), Some(g) => if e.start_game(g) { json_out(200, &e.lab_view()) } else { err(409, BUSY) } },
         (true, "/api/update") => if e.ask_update() { json_out(200, &json!({})) } else { err(409, "目前沒有可以自動安裝的新版本") },
         (true, "/api/mini") => if e.ask_mini(q("on").as_deref() == Some("1")) { json_out(200, &json!({})) } else { err(404, "只有電腦版的視窗程式有小視窗") },

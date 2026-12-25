@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const ms = v => v == null ? '無回應' : v < 10 ? `${v.toFixed(1)} ms` : `${Math.round(v)} ms`;
 const when = t => t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '從未';
-const LV = { good: ['✓', '正常'], warning: ['!', '注意'], serious: ['!', '異常'], critical: ['✕', '中斷'], learning: ['…', '建立基準中'] };
+const LV = { none: ['–', '未使用'], good: ['✓', '正常'], warning: ['!', '注意'], serious: ['!', '異常'], critical: ['✕', '中斷'], learning: ['…', '建立基準中'] };
 const ST = { ok: ['good', '正常'], partial: ['warning', '單一端點異常'], degraded: ['serious', '品質下降'], down: ['critical', '無法連線'], learning: ['learning', '建立基準中'] };
 const icon = lv => `<span class="ic ${lv}" aria-hidden="true">${LV[lv][0]}</span>`;
 const badge = (st, label) => `<span class="st">${icon(ST[st][0])}${label ?? ST[st][1]}</span>`;
@@ -573,14 +573,14 @@ async function loadLab() {
   try { lab = await api('/api/lab'); renderLab(); } catch { /* 狀態區會顯示離線 */ }
   if (page() === 'lab' && lab?.running) labTimer = setTimeout(loadLab, 400);
 }
-let labTab = localStorage.getItem('labtab') === 'use' ? 'use' : 'line', gameId = localStorage.getItem('game') ?? 'steam';
+let labTab = ['use', 'net'].find(x => x === localStorage.getItem('labtab')) ?? 'line', gameId = localStorage.getItem('game') ?? 'steam';
 function showLab() {
   for (const b of $('#labtabs').children) b.setAttribute('aria-pressed', b.dataset.b === labTab);
   for (const s of document.querySelectorAll('[data-lab]')) s.hidden = s.dataset.lab !== labTab;
 }
 $('#labtabs').addEventListener('click', e => { const b = e.target.closest('[data-b]'); if (!b) return; localStorage.setItem('labtab', labTab = b.dataset.b); showLab(); });
 showLab();
-const OUT = { checkup: '#chk', speed: '#spd', webpage: '#pg', game: '#gm' };
+const OUT = { checkup: '#chk', speed: '#spd', webpage: '#pg', game: '#gm', dnsbest: '#db', ipv6: '#v6' };
 async function runLab(u, q = '') {
   if (u === 'speed' && lab?.metered && !confirm(`目前使用行動數據，測速最多會用掉約 ${quota(nodeNow())} MB。要繼續嗎？`)) return;
   try { lab = await api('/api/' + u + (u === 'speed' ? `?node=${nodeNow()?.id ?? 'auto'}` : q), { method: 'POST' }); } catch (x) { return void ($(OUT[u]).innerHTML = `<p class="err">${esc(x.message)}</p>`); }
@@ -608,8 +608,21 @@ function renderUse() {
 $('#pgform').addEventListener('submit', e => { e.preventDefault(); const v = $('#pgurl').value.trim(); if (v && !lab?.running) runLab('webpage', `?url=${encodeURIComponent(v)}`); });
 $('#gmsel').addEventListener('change', e => { localStorage.setItem('game', gameId = e.target.value); renderUse(); });
 $('#gmgo').addEventListener('click', () => runLab('game', `?id=${$('#gmsel').value}`));
+function renderNet() {
+  const d = lab.dns, v = lab.v6, x = v.last;
+  $('#dbgo').disabled = $('#v6go').disabled = lab.running;
+  $('#dbgo').textContent = d?.running ? '比較中' : d ? '重新比較' : '開始比較'; $('#v6go').textContent = v.running ? '檢查中' : '重新檢查';
+  const n = q => q == null ? '—' : ms(q);
+  const best = d?.rows?.find(r => r.ip2 && r.level === 'good');
+  $('#db').innerHTML = !d ? '' : d.error ? `<p class="err">${esc(d.error)}</p>` : d.running ? `<p class="step">${esc(d.step)}…</p>` : `${verdictBox(d.result)}<table><thead><tr><th>DNS</th><th class="num" title="網址在對方快取裡時的回應時間">查詢</th><th class="num" title="第一次查的網址，DNS 要再往外問">首次查詢</th><th class="num" title="連到它所分配機房的平均時間">到網站</th></tr></thead><tbody>${d.rows.map(r => `<tr${r.current ? ' class="on"' : ''}><td><div class="wl">${icon(r.level)}<span>${esc(r.name)}${r.current ? ' <span class="cur">使用中</span>' : ''}<br><span class="muted">${esc(r.ip)}，${esc(r.label)}${r.loss > 0 && r.cost != null ? `，${Math.round(r.loss * 100)}% 沒有回應` : ''}${r.note ? `，${esc(r.note)}` : ''}</span></span></div></td><td class="num">${n(r.hit)}</td><td class="num">${n(r.miss)}</td><td class="num">${n(r.cdn)}</td></tr>`).join('')}</tbody></table>
+    ${best && d.result.level !== 'good' ? `<p class="note">更換方式：${state?.mobile ? `在手機的 Wi-Fi 設定把 IP 改為靜態後填入 DNS${best.dot ? `，或在「私人 DNS」填入 ${esc(best.dot)}` : ''}` : '在 Windows 的「設定 → 網路和網際網路」選擇目前的網路，編輯「DNS 伺服器指派」'}；也可以在路由器更改，全家的裝置都會套用。</p>` : ''}<p class="note">${when(d.at)}${d.net ? `，${esc(d.net)}` : ''}。依「開一個新網站要等多久」排序，「到網站」為 ${d.sites} 個常用網站的平均；差距在 15 ms 內視為相同。公司或學校的內部網站可能只能用原本的 DNS。</p>`;
+  $('#v6').innerHTML = !x ? '<p class="note">尚未完成第一次檢查。</p>' : `${verdictBox(x.result)}${x.rows.length ? `<table><thead><tr><th>地區</th><th class="num">IPv4</th><th class="num">IPv6</th><th class="num">差距</th></tr></thead><tbody>${x.rows.map(r => { const g = r.v4 != null && r.v6 != null ? Math.round(r.v6 - r.v4) : null; return `<tr><td><div class="wl">${icon(r.v6 == null ? 'critical' : g > 20 && g > r.v4 * .3 ? 'warning' : 'good')}<span>${esc(r.name)}<br><span class="muted">${esc(r.org)}</span></span></div></td><td class="num">${r.v4 == null ? '連不上' : ms(r.v4)}</td><td class="num">${r.v6 == null ? '連不上' : ms(r.v6)}</td><td class="num">${g == null ? '—' : `${g > 0 ? '+' : ''}${g} ms`}</td></tr>`; }).join('')}</tbody></table>` : ''}<p class="note">${when(x.at)}。${x.ok[1] ? `最近一天檢查 ${x.ok[1]} 次，IPv6 正常 ${x.ok[0]} 次。` : ''}</p>`;
+}
+$('#dbgo').addEventListener('click', () => runLab('dnsbest'));
+$('#v6go').addEventListener('click', () => runLab('ipv6'));
+$('#todb').addEventListener('click', () => { localStorage.setItem('labtab', labTab = 'net'); showLab(); location.hash = 'lab'; });
 function renderLab() {
-  renderUse();
+  renderUse(); renderNet();
   const c = lab.check, s = lab.speed;
   $('#chkgo').disabled = $('#spdgo').disabled = lab.running; $('#chkgo').textContent = c?.running ? '檢查中' : c ? '重新檢查' : '開始檢查';
   $('#spdgo').textContent = s?.running ? '測試中' : s ? '重新測試' : '開始測速';

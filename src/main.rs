@@ -5,10 +5,12 @@ mod checkup;
 mod config;
 mod db;
 mod desktop;
+mod dnsbest;
 mod dnspath;
 mod engine;
 mod games;
 mod http;
+mod ipv6;
 mod mini;
 #[path = "win.rs"]
 mod os;

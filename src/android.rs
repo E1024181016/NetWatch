@@ -5,10 +5,12 @@ mod blocking;
 mod checkup;
 mod config;
 mod db;
+mod dnsbest;
 mod dnspath;
 mod engine;
 mod games;
 mod http;
+mod ipv6;
 #[path = "droid.rs"]
 mod os;
 mod probes;
