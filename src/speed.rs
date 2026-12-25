@@ -7,7 +7,6 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const WORKERS: usize = 6;
-const CHUNK: u64 = 20_000_000; // 單次要求太大會被拒絕
 
 /// 測速點。up 為空代表只提供下載；都是業者公開供測速使用的檔案
 pub struct Node { pub id: &'static str, pub name: &'static str, pub org: &'static str, pub group: &'static str, pub host: &'static str, down: &'static str, up: &'static str }
@@ -33,7 +32,11 @@ pub static NODES: &[Node] = &[
     n("jnb", "約翰尼斯堡", "Vultr", "歐洲與非洲", "jnb-za-ping.vultr.com", VULTR, ""),
 ];
 pub fn node(id: &str) -> Option<&'static Node> { NODES.iter().find(|n| n.id == id) }
-impl Node { pub fn uploads(&self) -> bool { !self.up.is_empty() } }
+impl Node {
+    pub fn uploads(&self) -> bool { !self.up.is_empty() }
+    /// 單次上傳的大小；LibreSpeed 節點超過約 4 MB 會拒收
+    fn chunk(&self) -> u64 { if self.up == LIBRE.1 { 4_000_000 } else { 20_000_000 } }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Way { Down, Up }
@@ -67,8 +70,11 @@ pub fn colo(ip: &str) -> Result<Option<String>, String> {
     let r = agent(ip)?.get(&format!("https://{}/__down?bytes=0", NODES[0].host)).call().map_err(reason)?;
     Ok(r.header("cf-ray").and_then(|x| x.rsplit('-').next()).filter(|x| x.len() == 3).map(str::to_lowercase))
 }
+fn refused(wait: Option<u64>) -> String {
+    format!("這個測速點因測試量較大而暫停服務，{}可以先選其他節點", wait.map_or("請稍後再試，也".into(), |s| format!("約 {} 分鐘後恢復，", s.div_ceil(60))))
+}
 fn reason(e: ureq::Error) -> String {
-    match e { ureq::Error::Status(403 | 429, _) => "測速服務暫時不接受更多測試，請過幾分鐘再試".into(), e => format!("測速服務：{}", crate::util::http_error(e)) }
+    match e { ureq::Error::Status(403 | 429, r) => refused(r.header("retry-after").and_then(|x| x.parse().ok())), e => format!("測速服務：{}", crate::util::http_error(e)) }
 }
 /// tick 每 0.25 秒收到目前速度（bit/秒）與已用流量
 pub fn run(node: &Node, ip: &str, way: Way, limit: &Limit, cancel: &AtomicBool, tick: impl Fn(f64, u64)) -> Result<Outcome, String> {
@@ -85,7 +91,7 @@ pub fn run(node: &Node, ip: &str, way: Way, limit: &Limit, cancel: &AtomicBool, 
                     while !stop.load(Relaxed) { match s.read(&mut buf) { Ok(n) if n > 0 => { bytes.fetch_add(n as u64, Relaxed); } _ => break } }
                 })
             } else {
-                agent.post(&format!("https://{}{}", node.host, node.up)).set("content-type", "application/octet-stream").set("content-length", &CHUNK.to_string()).send(Feed { left: CHUNK, sent: &bytes, stop: &stop, block: &block }).map(drop)
+                agent.post(&format!("https://{}{}", node.host, node.up)).set("content-type", "application/octet-stream").set("content-length", &node.chunk().to_string()).send(Feed { left: node.chunk(), sent: &bytes, stop: &stop, block: &block }).map(drop)
             };
             match r {
                 Err(_) if stop.load(Relaxed) => break,
@@ -95,7 +101,7 @@ pub fn run(node: &Node, ip: &str, way: Way, limit: &Limit, cancel: &AtomicBool, 
         }
         alive.fetch_sub(1, Relaxed);
     };
-    let (samples, pings) = std::thread::scope(|s| {
+    let (samples, cut, pings) = std::thread::scope(|s| {
         for _ in 0..WORKERS { s.spawn(work); }
         let p = s.spawn(|| {
             let mut v = vec![];
@@ -112,13 +118,14 @@ pub fn run(node: &Node, ip: &str, way: Way, limit: &Limit, cancel: &AtomicBool, 
             tick((x.1 - old.1) as f64 * 8.0 / (x.0 - old.0), x.1);
             if x.0 >= limit.secs || x.1 >= limit.bytes || cancel.load(Relaxed) || alive.load(Relaxed) == 0 { break; }
         }
+        let cut = alive.load(Relaxed) == 0;
         stop.store(true, Relaxed);
-        (samples, p.join().unwrap_or_default())
+        (samples, cut, p.join().unwrap_or_default())
     });
     if cancel.load(Relaxed) { return Err("已停止測試".into()); }
     let (total, bps) = (bytes.load(Relaxed), rate(&samples));
     // 中途被拒絕時，已量到的時間太短就不採用
-    if total < 200_000 || samples.last().is_none_or(|s| s.0 < 1.0) { return Err(crate::util::lock(&error).take().unwrap_or_else(|| "幾乎沒有傳輸資料，請確認網路連線".into())); }
+    if total < 200_000 || samples.last().is_none_or(|s| s.0 < 1.0 || (cut && s.0 < 3.0)) { return Err(crate::util::lock(&error).take().unwrap_or_else(|| "幾乎沒有傳輸資料，請確認網路連線".into())); }
     Ok(Outcome { bps, ms: median(pings), bytes: total })
 }
 
@@ -130,6 +137,8 @@ mod tests {
         let v: Vec<(f64, u64)> = (0..=8).map(|i| (i as f64, if i < 2 { 0 } else { (i - 2) as u64 * 1_000_000 })).collect();
         assert_eq!(rate(&v), 8e6);
         assert_eq!(rate(&[]), 0.0);
+        assert!(refused(Some(2485)).contains("約 42 分鐘") && refused(None).contains("稍後"));
+        assert_eq!((node("lax").unwrap().chunk(), node("auto").unwrap().chunk()), (4_000_000, 20_000_000));
         assert_eq!(rate(&[(0.0, 0), (1.0, 1_000_000)]), 8e6);
     }
 }
