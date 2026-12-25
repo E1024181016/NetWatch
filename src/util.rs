@@ -74,13 +74,14 @@ pub fn http_error(e: ureq::Error) -> String {
         }
     }
 }
-pub fn get_text(url: &str, timeout: u64) -> Result<String, String> {
+pub fn get_text(url: &str, timeout: u64) -> Result<String, String> { get_bytes(url, timeout).map(|b| String::from_utf8_lossy(&b).into_owned()) }
+pub fn get_bytes(url: &str, timeout: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let r = agent().get(url).set("user-agent", UA).timeout(secs(timeout)).call().map_err(http_error)?;
     // into_string 上限 10 MB，警政署清單約 12 MB
     let mut b = Vec::new();
     r.into_reader().take(64 << 20).read_to_end(&mut b).map_err(|e| if e.kind() == std::io::ErrorKind::TimedOut { "連線逾時".into() } else { e.to_string() })?;
-    Ok(String::from_utf8_lossy(&b).into_owned())
+    Ok(b)
 }
 pub fn get_json(url: &str, timeout: u64) -> Result<serde_json::Value, String> {
     serde_json::from_str(&get_text(url, timeout)?).map_err(|_| "格式已變更".into())

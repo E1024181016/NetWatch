@@ -12,7 +12,7 @@ use crate::settings::Settings;
 use crate::tables::{self as T, get};
 use crate::traffic::{self, Usage};
 use crate::util::{lock, now, par, secs, DAY};
-use crate::{log, os, skywx, sources, update};
+use crate::{log, os, skycloud, skywx, sources, update};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -86,7 +86,7 @@ fn mobile() -> Value { json!({ "net": os::net().map(|n| n.name), "metered": os::
 #[cfg(not(target_os = "android"))]
 fn mobile() -> Value { Value::Null }
 fn capacity(id: &str) -> Value { json!(get(T::CAPACITY, id).map(|(t, more, old, src)| json!({ "tbps": t, "more": more, "old": old, "src": src }))) }
-const SOURCES: [&str; 13] = ["space", "aurora", "storms", "sats", "outages", "clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
+const SOURCES: [&str; 14] = ["hosting", "space", "aurora", "storms", "sats", "outages", "clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
 /// 地圖已移除的舊海纜
 const APCN2: [&str; 5] = ["jp", "kr", "cn", "hk", "sg"];
 
@@ -144,6 +144,18 @@ impl Engine {
             e.refresh("outages", || sources::fetch_outages(old.as_ref().map(|o| (&*o.0, o.1))));
         });
         self.repeat("太空天氣", 11, 900, |e| if !os::metered() || e.stale("space", DAY / 8) { e.refresh("space", skywx::fetch_space); });
+        self.repeat("雲端機房", 15, 900, |e| if !os::metered() || e.stale("hosting", DAY / 12) {
+            let old = Self::data(&lock(&e.m), "hosting");
+            // 各服務目前連到的位址屬於哪個機房；查不到的不推測
+            e.refresh("hosting", || skycloud::fetch(old.as_deref()).map(|mut v| {
+                v["via"] = par(&e.services(), |s| {
+                    let ip = probes::resolve_host(&s.host)?;
+                    let at = if skycloud::is_cf(&ip) { "cf".into() } else { e.region(&ip)? };
+                    Some((s.id.clone(), json!(at)))
+                }).into_iter().flatten().collect::<serde_json::Map<_, _>>().into();
+                v
+            }));
+        });
         self.repeat("颱風", 13, 3600, |e| if !os::metered() || e.stale("storms", DAY / 4) {
             let old = Self::data(&lock(&e.m), "storms");
             e.refresh("storms", || skywx::fetch_storms(old.as_deref()));
@@ -376,11 +388,13 @@ impl Engine {
         HopInfoView { org: routes::org_of(i.asn, i.org.as_deref(), i.host.as_deref()), place: routes::locate(i.host.as_deref(), i.asn).unwrap_or_default(), host: i.host, asn: i.asn }
     }
     /// 依雲端業者公布的清單查詢位址；清單更新後才重新整理
-    fn cloud(&self, ip: &str, asn: Option<u32>) -> cloud::Found {
+    fn cloud(&self, ip: &str, asn: Option<u32>) -> cloud::Found { self.with_nets(|n| n.find(ip, asn)) }
+    fn region(&self, ip: &str) -> Option<String> { self.with_nets(|n| n.region(ip).map(str::to_string)) }
+    fn with_nets<R>(&self, f: impl FnOnce(&cloud::Nets) -> R) -> R {
         let d = Self::data(&lock(&self.m), "clouds");
         let mut n = lock(&self.nets);
         if let Some(d) = d && !n.0.as_ref().is_some_and(|o| Arc::ptr_eq(o, &d)) { *n = (Some(d.clone()), cloud::Nets::new(&d)); }
-        n.1.find(ip, asn)
+        f(&n.1)
     }
     /// 追蹤一次並附上電信商與地點；斷線而沒有任何公開節點時回傳 None
     fn trace_path(&self, ip: &str, max: u8, owner: Option<&str>, passes: u32) -> Option<Path> {
@@ -703,9 +717,9 @@ impl Engine {
         (blocking["list"], blocking["listSrc"]) = (json!(data("blocklist")), src("blocklist"));
         for (k, v) in [
             ("version", json!(env!("CARGO_PKG_VERSION"))), ("now", json!(now())), ("interval", json!(self.set().probe(&self.cfg))), ("events", json!(events)),
-            ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("outages", json!(data("outages"))), ("space", json!(data("space"))), ("storms", json!(data("storms"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
+            ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("outages", json!(data("outages"))), ("space", json!(data("space"))), ("storms", json!(data("storms"))), ("hosting", json!(data("hosting"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
             ("traffic", json!({ "tpix": tp, "tpixError": tpix.and_then(|s| s.error.as_ref()), "pc": pc })), ("services", json!(m.svc_view)), ("localFault", json!(m.local_fault)), ("cables", json!(cables)),
-            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "outages": src("outages"), "space": src("space"), "storms": src("storms"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("wall", json!(on_desk())), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
+            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "outages": src("outages"), "space": src("space"), "storms": src("storms"), "hosting": src("hosting"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("wall", json!(on_desk())), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
         ] { o[k] = v; }
         o
     }

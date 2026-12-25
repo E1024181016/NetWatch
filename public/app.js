@@ -4,6 +4,7 @@ import { network } from './wayfind.js';
 import { Player, playlist } from './show.js';
 import * as WX from './skywx.js';
 import { TW } from './twsats.js';
+import { CLOUDS, COLO, cities, loose } from './clouds.js';
 import { Fleet, KINDS, KM, compass, leaves, look, parse, place } from './orbit.js';
 import { CENTER, byPlace, countryName } from './world.js';
 const $ = s => document.querySelector(s);
@@ -48,7 +49,7 @@ async function loadState() {
   document.querySelectorAll('[data-pc]').forEach(x => x.textContent = PC());
   $('#labtabs [data-b=apps]').hidden = $('#tabs [data-p=live]').hidden = !!m; $('#bgpanel').hidden = !m; if (m) { $('#bg').setAttribute('aria-pressed', m.background); $('#bg').textContent = m.background ? '已開啟' : '已關閉'; }
   $('#meta').textContent = `${m ? `${m.net ?? '沒有網路'}　` : ''}${m && state.gateway?.ok !== false ? '' : `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　`}更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
-  renderFaults(); renderSpecs(); renderDnsMap(); renderRoutes(); renderOutages(); renderSpace(); renderStorms(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderMine(); renderRegions(); paintCables();
+  renderFaults(); renderSpecs(); renderDnsMap(); renderRoutes(); renderOutages(); renderSpace(); renderStorms(); renderHosting(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderMine(); renderRegions(); paintCables();
 }
 
 // ---------- 更新 ----------
@@ -102,7 +103,7 @@ const tint = id => { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0
 /** 只有海纜障礙與海纜規格會換國家，路由、DNS 與路徑追蹤一律以台灣為準 */
 function applyNation(fly) {
   const on = abroadNow() && ['faults', 'specs'].includes(side), all = worldOn() && !fly;
-  $('#maptitle').textContent = { faults: `${nationName(nation)}海纜`, specs: `${nationName(nation)}海纜`, routes: '對外路由', dnsmap: '對外 DNS', svcpath: '路徑追蹤', live: '即時連線', outages: '全球斷網', sats: '衛星', space: '太空天氣', storms: '颱風與海纜' }[side];
+  $('#maptitle').textContent = { faults: `${nationName(nation)}海纜`, specs: `${nationName(nation)}海纜`, routes: '對外路由', dnsmap: '對外 DNS', svcpath: '路徑追蹤', live: '即時連線', outages: '全球斷網', sats: '衛星', space: '太空天氣', storms: '颱風與海纜', hosting: '雲端機房' }[side];
   if (all) $('#maptitle').textContent = '全球海纜';
   $('#okword').previousElementSibling.classList.toggle('all', all);
   $('#okword').textContent = all ? '沒有通報或沒有資料（顏色只用來區分）' : on ? '沒有通報或沒有資料' : '無通報障礙';
@@ -295,9 +296,9 @@ function drawRoute(fly) {
   if (!globe) return;
   const cuts = (state.faults?.faults ?? []).filter(f => f.kind === 'cut' && f.mapId).map(f => f.mapId).sort(); if (cuts.join() !== cutKey) { cutKey = cuts.join(); cutNow = new Set(cuts); }
   globe.focusCable(side === 'specs' || worldOn() ? pickedCable : null, (abroadNow() ? nationCable(pickedCable) : cur()?.cables.find(c => c.id === pickedCable))?.points);
-  globe.showCables(!bare(side)); globe.setMarks(side === 'outages' ? outageMarks() : null); drawSats();
+  globe.showCables(!bare(side)); globe.setMarks(side === 'outages' ? outageMarks() : side === 'hosting' ? hostMarks() : null); drawSats();
   drawSpace(); drawStorms();
-  if (['sats', 'space', 'storms'].includes(side)) return globe.setRoutes(null);
+  if (['sats', 'space', 'storms', 'hosting'].includes(side)) return globe.setRoutes(null);
   if (side === 'live') return drawLive(fly);
   if (side === 'svcpath') return drawSvc(fly);
   if (side === 'dnsmap') return drawDns(fly);
@@ -562,6 +563,52 @@ $('#sats').addEventListener('click', e => {
   satTick(true); seeSats();
 });
 setInterval(satTick, 2000);
+// ---------- 雲端機房 ----------
+let hostSel = null, hostBy = null;
+const hostWord = l => l.some(e => e.lv === 'critical') ? '服務中斷' : '部分受影響';
+const hostList = () => hostBy === 'cf' ? [] : cities(state.hosting, hostBy), hostCity = k => cities(state.hosting, hostBy === 'cf' ? null : hostBy).find(c => c.name === k);
+const coloState = id => { const c = state.hosting?.cf; return !c ? null : c.down.includes(id) ? 'down' : c.part.includes(id) ? 'part' : c.fix.includes(id) ? 'fix' : 'ok'; };
+const coloWord = id => ({ down: '中斷', part: '流量改由附近據點服務', fix: '維護中', ok: '正常' })[coloState(id)] ?? '沒有資料';
+const hostMs = id => state.regions.flatMap(r => r.targets).find(t => t.host === `ec2.${id}.amazonaws.com`)?.rtt;
+/** 目前連到指定機房的服務；at 為 cf 或 g:、a: 開頭的地區代號 */
+const viaOf = at => state.services.filter(s => state.hosting?.via?.[s.id] === at);
+const viaText = (at, lead) => { const l = viaOf(at); return l.length ? `<p class="note">${lead}：${l.map(s => esc(s.name)).join('、')}</p>` : ''; };
+const HT = { critical: '#ff5558', warning: '#fbb315', good: '#4cc9ff' };
+function hostMarks() {
+  if (!state.hosting) return [];
+  const dots = hostBy && hostBy !== 'cf' ? [] : [...COLO.values()].map(d => ({ key: d.id, at: d.at, dot: hostBy === 'cf' ? 2.6 : 1.4, tone: { down: '#ff5558', part: '#fbb315', fix: '#fbb315' }[hostBy === 'cf' ? coloState(d.id) : coloState(d.id) === 'down' ? 'down' : ''] ?? (hostBy === 'cf' ? '#4cc9ff' : '#6f8fa3'), ...(hostBy === 'cf' ? { name: d.name, near: ['tw', 'hk'].includes(d.cc) ? .8 : 2.2 } : {}) }));
+  return [...dots, ...hostList().slice().reverse().map(c => ({ key: c.name, at: c.at, name: c.name, near: c.level !== 'good' || c.name === hostSel ? 0 : c.cc === 'tw' ? .3 : .8, tone: HT[c.level], live: c.level !== 'good', ...(c.level === 'good' && c.name !== hostSel ? { dot: 3.6 } : {}) }))];
+}
+const seeHosting = () => globe?.goto([113, 20, .62]);
+function hostDetail(c) {
+  const ev = (e, u) => `<p><strong>${esc(e.title)}</strong></p><p class="note">${e.at ? `${when(e.at)} 開始` : ''}${e.end ? `，${when(e.end)} 恢復` : ''}${e.n ? `${e.at ? '，' : ''}影響 ${e.n} 項服務` : ''}</p>${e.text ? `<details class="note"><summary>最新官方說明（英文）</summary>${esc(e.text)}</details>` : ''}`;
+  return `<div class="detail">${c.parts.map(x => { const t = hostMs(x.id); return `<div class="cp"><span class="row"><span class="wl">${logo({ ...CLOUDS[x.p] })}<span>${CLOUDS[x.p].name}</span></span><span class="st">${icon(x.open.length ? (x.open.some(e => e.lv === 'critical') ? 'critical' : 'warning') : 'good')}${x.open.length ? hostWord(x.open) : '沒有通報'}</span></span><span class="muted">${esc(x.id)}${t != null ? `，延遲 ${ms(t)}` : ''}</span>${[...x.open, ...x.past].map(e => ev(e)).join('')}${viaText(`${{ aws: 'a', gcp: 'g' }[x.p]}:${x.id}`, x.open.length ? '你目前連到這裡，可能受影響的服務' : '你目前連到這裡的服務')}${x.open.length || x.past.length ? `<p><a href="${CLOUDS[x.p].url}" target="_blank" rel="noopener">查看官方狀態頁</a></p>` : ''}</div>`; }).join('')}</div>`;
+}
+function renderHosting() {
+  if (side !== 'hosting') return;
+  const box = $('#hosting'), s = state.sources.hosting, d = state.hosting, top = box.scrollTop, a = document.activeElement, focus = box.contains(a) ? (a.dataset.host ? `[data-host="${a.dataset.host}"]` : a.dataset.by != null ? `[data-by="${a.dataset.by}"]` : null) : null;
+  let html = srcErr('hosting');
+  if (!d) html += s.error ? '' : '<p class="note">正在讀取各家機房狀態…</p>';
+  else {
+    const all = hostList(), bad = all.filter(c => c.level !== 'good'), rest = all.filter(c => c.level === 'good'), wide = loose(d, hostBy === 'cf' ? 'none' : hostBy).filter(e => !e.end), cf = d.cf, off = cf ? [...cf.down, ...cf.part, ...cf.fix] : [];
+    const row = c => `<button class="route" data-host="${esc(c.name)}" aria-pressed="${hostSel === c.name}"><span class="row"><strong class="wl">${c.level === 'good' ? '' : icon(c.level)}${esc(c.name)}</strong><span class="muted">${c.level === 'good' ? (c.past ? '7 天內曾異常' : countryName(c.cc)) : hostWord(c.parts.flatMap(x => x.open))}</span></span><span class="site">${c.level === 'good' ? [...new Set(c.parts.map(x => CLOUDS[x.p].name))].join('、') : c.parts.filter(x => x.open.length).map(x => `${CLOUDS[x.p].name}${x.open[0].at ? `，${when(Math.min(...x.open.map(e => e.at)))} 起` : ''}`).join('<br>')}</span></button>${hostSel === c.name ? hostDetail(c) : ''}`;
+    const colo = c => `<button class="route" data-host="${c.id}" aria-pressed="${hostSel === c.id}"><span class="row"><strong class="wl">${coloState(c.id) === 'ok' ? '' : icon(coloState(c.id) === 'down' ? 'critical' : 'warning')}${esc(c.name)}</strong><span class="muted">${countryName(c.cc)}</span></span><span class="site">${coloWord(c.id)}</span></button>`;
+    const near = hostBy === 'cf' ? [...COLO.values()].map(c => ({ ...c, km: WX.km(SKY, c.at) })).sort((x, y) => x.km - y.km) : [];
+    html += `<h2>${hostBy === 'cf' ? (!cf ? '沒有 Cloudflare 的資料' : cf.down.length ? `${cf.down.length} 個據點中斷` : `${COLO.size} 個據點，${off.length} 個調整中`) : bad.length ? `${bad.length} 個地區有官方通報的問題` : '各地機房都沒有通報問題'}</h2>
+      <div class="seg" role="group" aria-label="雲端業者"><button data-by="" aria-pressed="${!hostBy}">全部</button>${Object.entries(CLOUDS).map(([k, c]) => `<button data-by="${k}" aria-pressed="${hostBy === k}">${c.name}</button>`).join('')}</div>${Object.keys(d.err).filter(k => !hostBy || hostBy === k).map(k => `<p class="err">${CLOUDS[k].name} 無法更新：${esc(d.err[k])}</p>`).join('')}
+      <p class="note">${s.ts ? `${when(s.ts)} 更新。` : ''}${hostBy === 'cf' ? `據點調整或維護時，流量會自動改由附近據點服務。</p>${viaText('cf', 'Cloudflare 異常時可能受影響，因為目前入口就在它的網路')}<p class="note">` : `共 ${all.length} 個城市，由近到遠。點選可看各家狀態。`}</p>`;
+    if (hostBy === 'cf') { const hit = near.filter(c => coloState(c.id) !== 'ok'), ok = near.filter(c => coloState(c.id) === 'ok'); html += cf ? `${hit.length ? `<p class="sub">調整或維護中</p>${hit.map(colo).join('')}` : ''}<p class="sub">離台灣最近的正常據點</p>${ok.slice(0, 20).map(colo).join('')}` : ''; }
+    else html += `${bad.map(row).join('')}${wide.length ? `<p class="sub">沒有指明地區的通報</p>${wide.map(e => `<div class="wx"><span class="row"><strong class="wl">${icon(e.lv)}${CLOUDS[e.p].name}</strong><span class="muted">${e.at ? `${when(e.at)} 起` : ''}</span></span><span class="site">${esc(e.title)}</span></div>`).join('')}` : ''}${bad.length || wide.length ? '<p class="sub">沒有通報問題</p>' : ''}${rest.map(row).join('')}${!hostBy && cf ? `<p class="note">另有 ${COLO.size} 個 Cloudflare 據點，以灰色小點標示。</p>` : ''}`;
+  }
+  if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; box.scrollTop = top; if (focus) box.querySelector(focus)?.focus({ preventScroll: true }); }
+  globe?.setMarks(hostMarks());
+}
+function pickHost(k, scroll) {
+  if (COLO.has(k) && hostBy !== 'cf') return; hostSel = hostSel === k ? null : k; renderHosting();
+  const at = hostSel && (hostCity(k)?.at ?? COLO.get(k)?.at); if (at) globe?.goto([at[0], at[1], Math.max(1.3, Math.min(3, globe.z))]); else seeHosting();
+  if (scroll && hostSel) $(`[data-host="${CSS.escape(k)}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+$('#hosting').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.host) return pickHost(b.dataset.host); hostBy = b.dataset.by || null; hostSel = null; $('#hosting').scrollTop = 0; renderHosting(); seeHosting(); });
 // ---------- 太空天氣 ----------
 let aur = null, aurAt = 0, aurErr = null;
 /** 極光每 15 分鐘更新一次，只在有人看時抓 */
@@ -691,21 +738,22 @@ function openDns(id, fresh) {
 }
 $('#dnslist').addEventListener('click', e => { const b = e.target.closest('[data-dnsgo]'); if (b) openDns(b.dataset.dnsgo); });
 $('#tabs').addEventListener('click', e => { if (e.target.dataset.p) setSide(e.target.dataset.p); });
-const bare = p => ['dnsmap', 'svcpath', 'live', 'outages', 'sats', 'space', 'storms'].includes(p);
+const bare = p => ['dnsmap', 'svcpath', 'live', 'outages', 'sats', 'space', 'storms', 'hosting'].includes(p);
 function setSide(p) {
   const from = side; press($('#tabs'), $(`#tabs [data-p=${p}]`)); side = p;
-  $('#map canvas').setAttribute('aria-label', p === 'outages' ? '各國網路中斷地球儀，清單見右側' : p === 'sats' ? '衛星位置地球儀，清單見右側' : p === 'space' ? '極光與日夜範圍地球儀，說明見右側' : p === 'storms' ? '颱風路徑地球儀，清單見右側' : bare(p) ? '網路路徑地球儀，清單見右側' : '連接台灣的海底電纜地球儀，清單見右側');
+  $('#map canvas').setAttribute('aria-label', p === 'outages' ? '各國網路中斷地球儀，清單見右側' : p === 'sats' ? '衛星位置地球儀，清單見右側' : p === 'space' ? '極光與日夜範圍地球儀，說明見右側' : p === 'storms' ? '颱風路徑地球儀，清單見右側' : p === 'hosting' ? '雲端機房地球儀，清單見右側' : bare(p) ? '網路路徑地球儀，清單見右側' : '連接台灣的海底電纜地球儀，清單見右側');
   for (const x of document.querySelectorAll('.mapsec [data-m]')) x.hidden = !x.dataset.m.split(' ').includes(p);
-  for (const id of ['faults', 'specs', 'routes', 'dnsmap', 'svcpath', 'live', 'outages', 'sats', 'space', 'storms']) $('#' + id).hidden = id !== p;
+  for (const id of ['faults', 'specs', 'routes', 'dnsmap', 'svcpath', 'live', 'outages', 'sats', 'space', 'storms', 'hosting']) $('#' + id).hidden = id !== p;
   if (p === 'svcpath') renderSvcPath();
   if (p === 'live') { liveSel = null; renderLive(); loadApps(); }
   if (p === 'outages') { outSel = null; renderOutages(); }
   if (p === 'sats') { satSel = null; satHtml = ''; loadSats(!!player); satTick(true); }
   if (p === 'space') { renderSpace(); loadAurora(); }
+  if (p === 'hosting') { hostSel = null; renderHosting(); }
   if (p === 'storms') { renderStorms(); pickStorm(stormSel ?? stormList().find(s => s.on)?.id ?? null, true); }
   $('#cmplegend').hidden = !(cmp?.data?.full && p === 'routes'); $('#maplegend').hidden = !!cmp && p === 'routes';
   applyNation(false);
-  drawRoute(bare(p) || (p === 'routes' && !!picked)); if (p === 'outages') seeOutages(); if (p === 'sats') seeSats(); if (p === 'space') seeSpace(); if (p === 'storms') seeStorm();
+  drawRoute(bare(p) || (p === 'routes' && !!picked)); if (p === 'outages') seeOutages(); if (p === 'sats') seeSats(); if (p === 'space') seeSpace(); if (p === 'storms') seeStorm(); if (p === 'hosting') seeHosting();
   if (bare(p)) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
   else if (!(p === 'routes' && picked) && (bare(from) || (abroadNow() && (p === 'routes') !== (from === 'routes')))) { if (globe) flyNation(abroadNow() && p !== 'routes'); }
 }
@@ -743,7 +791,7 @@ $('#bg').addEventListener('click', async () => { const on = !state.mobile.backgr
 function renderSide() {
   $('#ioda').innerHTML = srcErr('ioda') + (state.ioda?.map(s => `<div class="sig"><span>${esc(s.name)}</span>${badge(s.state, s.state === 'ok' ? '正常' : s.state === 'learning' ? '無資料' : '低於平時')}<strong>${s.value?.toLocaleString() ?? '無'}</strong><span class="muted">${s.ratio ? `24 小時中位數的 ${(s.ratio * 100).toFixed(1)}%` : ''}</span><span class="note" style="margin:0">量測於 ${when(s.at)}</span></div>`).join('') ?? '<p class="note">尚未取得資料。</p>');
   renderEvents();
-  $('#sources').innerHTML = `資料來源：<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>（${when(state.sources.faults.ts)}）、<a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">TeleGeography Submarine Cable Map</a>（CC BY-NC-SA）、<a href="https://ioda.inetintel.cc.gatech.edu/country/TW" target="_blank" rel="noopener">IODA</a>（${when(state.sources.ioda.ts)}）、<a href="https://celestrak.org/" target="_blank" rel="noopener">CelesTrak</a>（衛星軌道）、<a href="https://www.swpc.noaa.gov/" target="_blank" rel="noopener">NOAA SWPC</a>（太空天氣）、<a href="https://www.gdacs.org/" target="_blank" rel="noopener">GDACS</a>（颱風路徑）、Natural Earth。延遲與 DNS 由本機直接量測。`;
+  $('#sources').innerHTML = `資料來源：<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>（${when(state.sources.faults.ts)}）、<a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">TeleGeography Submarine Cable Map</a>（CC BY-NC-SA）、<a href="https://ioda.inetintel.cc.gatech.edu/country/TW" target="_blank" rel="noopener">IODA</a>（${when(state.sources.ioda.ts)}）、<a href="https://celestrak.org/" target="_blank" rel="noopener">CelesTrak</a>（衛星軌道）、<a href="https://www.swpc.noaa.gov/" target="_blank" rel="noopener">NOAA SWPC</a>（太空天氣）、<a href="https://www.gdacs.org/" target="_blank" rel="noopener">GDACS</a>（颱風路徑）、${Object.values(CLOUDS).map(c => `<a href="${c.url}" target="_blank" rel="noopener">${c.name}</a>`).join('、')}（機房狀態）、Natural Earth。延遲與 DNS 由本機直接量測。`;
 }
 
 // ---------- 設定 ----------
@@ -1175,7 +1223,7 @@ async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
-    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) pickOutage(h.mark); if (h?.storm) seeStorm(); if (h?.sat != null) pickSat(h.sat); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false); if (wall) startShow();
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) side === 'hosting' ? pickHost(h.mark, true) : pickOutage(h.mark); if (h?.storm) seeStorm(); if (h?.sat != null) pickSat(h.sat); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false); if (wall) startShow();
     // 路網約需 0.2 秒建立，等畫面先出來
     setTimeout(() => { try { net = network(m.cables, land); drawRoute(false); } catch { /* 沒有路網時仍以弧線表示 */ } }, 600);
   } catch { setTimeout(loadMap, 5000); }
@@ -1194,6 +1242,7 @@ function onHover(h, e) {
   if (h.stop) { const s = liveSpots().spots.find(x => x.name === h.stop); return s ? showTip(e, `<strong>${esc(s.name)}</strong><br>${liveBy(s).slice(0, 8).map(([n, xs]) => `${esc(n)}：${esc([...new Set(xs.map(x => x.item.org ?? x.item.ip))].join('、'))}`).join('<br>')}`) : hideTip(); }
   if (h.sat != null) { const s = fleet?.sats[h.sat]; return s ? showTip(e, `<strong>${esc(s.name)}</strong><br>${KINDS[s.kind]}，離地 ${satKm(fleet.at(h.sat)).toLocaleString()} 公里`) : hideTip(); }
   if (h.storm) { const s = stormList().find(x => x.id === h.storm); return s ? showTip(e, `<strong>${esc(WX.stormName(s.name))}</strong><br>${stormSpan(s)}`) : hideTip(); }
+  if (h.mark && side === 'hosting') { const c = hostCity(h.mark), d = COLO.get(h.mark); return c ? showTip(e, `<strong>${esc(c.name)}</strong><br>${c.parts.map(x => `${CLOUDS[x.p].name}${x.open.length ? `：${hostWord(x.open)}` : ''}`).join('<br>')}`) : d ? showTip(e, `<strong>${esc(d.name)}</strong><br>Cloudflare 據點，${coloWord(d.id)}`) : hideTip(); }
   if (h.mark) { const o = state.outages?.list.find(x => x.cc === h.mark); return o ? showTip(e, `<strong>${esc(countryName(o.cc))}</strong><br>${outText(o)}`) : hideTip(); }
   if (h.fault) { const x = h.fault; return showTip(e, `<strong>${esc(x.name)}</strong><br>${esc(x.detail)}<br>${x.since} 起，${esc(x.retiring ? `預計 ${x.eta} 除役` : `預計 ${x.eta ?? x.etaText} 修復`)}`); }
   if (h.node) return showTip(e, `<strong>${esc(h.node.name)}</strong> ${ST[h.node.state][1]}<br>最低延遲 ${ms(h.node.rtt)}`);
@@ -1222,17 +1271,19 @@ const showCap = {
   sats: () => { const n = k => satUp.filter(x => fleet.sats[x.i].kind === k).length; return ['衛星', `${fleet.sats.length.toLocaleString()} 顆衛星的目前位置`, [['台灣上空', ''], ...Object.entries(KINDS).map(([k, t]) => [t, `${n(k)} 顆`])]]; },
   space: () => { const d = state.space, lv = (k, t) => [t, d[k] ? `${k.toUpperCase()}${d[k]}` : '無', d[k] ? WX.grade(d[k]) : undefined]; return ['太空天氣', d.g ? `${WX.G[d.g]}發生中` : '目前沒有地磁風暴', [lv('g', '地磁風暴'), lv('r', '短波通訊中斷'), lv('s', '太陽輻射風暴'), ['三天內預報', WX.G[WX.peak(d.kp)]]]]; },
   storms: () => { const l = stormList().filter(s => s.on && trackOf(s.id)); return ['颱風與海纜', `西北太平洋有 ${l.length} 個颱風或熱帶低壓`, l.flatMap(s => { const n = nearOf(s.id); return [[WX.stormName(s.name), WX.POWER[trackOf(s.id).points.filter(p => !p[4]).at(-1)?.[3]]?.[0] ?? '', 'warning'], ...(n ? [['預測最接近台灣', `${Math.round(n.tw.km / 10) * 10} 公里`], ['附近的海纜', `${n.cables.length} 條`]] : [])]; })]; },
+  hosting: () => { const l = cities(state.hosting), bad = l.filter(c => c.level !== 'good'); return ['雲端機房', bad.length ? `${bad.length} 個地區有官方通報的問題` : `${l.length} 個城市的機房都沒有通報問題`, bad.map(c => [c.name, c.parts.filter(x => x.open.length).map(x => `${CLOUDS[x.p].name} ${hostWord(x.open)}`).join('、'), c.level])]; },
   outages: () => { const l = state.outages?.list, now = l?.filter(o => !o.until) ?? [], past = l?.filter(o => o.until) ?? []; return ['全球斷網', !l ? '尚未取得資料' : now.length ? `${now.length} 個國家的網路中斷中` : '目前沒有國家大規模斷網', [...now.map(o => [countryName(o.cc), `剩 ${Math.round(o.now * 100)}%`, outLevel(o)]), ...past.map(o => [countryName(o.cc), `${when(o.until)} 恢復`])]]; },
 };
-const showList = () => playlist({ mobile: state.mobile, places: liveSpots().spots.filter(s => !s.home).length, sats: fleet?.sats.length, space: !!state.space, storms: stormList().filter(s => s.on && trackOf(s.id)).length });
+const showList = () => playlist({ mobile: state.mobile, places: liveSpots().spots.filter(s => !s.home).length, sats: fleet?.sats.length, space: !!state.space, storms: stormList().filter(s => s.on && trackOf(s.id)).length, hosting: !!state.hosting });
 const put = (e, html) => { if (e.dataset.html !== html) e.innerHTML = e.dataset.html = html; };
 function showScene() {
-  const s = player.scene, side0 = { world: 'faults', nation: 'faults', live: 'live', outages: 'outages', sats: 'sats', space: 'space', storms: 'storms' }[s];
+  const s = player.scene, side0 = { world: 'faults', nation: 'faults', live: 'live', outages: 'outages', sats: 'sats', space: 'space', storms: 'storms', hosting: 'hosting' }[s];
   hideTip(); setSide(side0);
   if (s === 'world') { press($('#views'), $('#views [data-v=globe]')); applyNation(false); globe.goto([globe.lon, 14, .42]); globe.setAuto({ turn: 4 }); }
   if (s === 'nation') { press($('#views'), $('#views [data-v=tw]')); applyNation(false); abroadNow() ? flyNation(true) : globe.fly('asia'); globe.setAuto({ sway: 7 }); }
   if (s === 'live') globe.setAuto({ sway: 16 });
   if (s === 'sats') { globe.goto([globe.lon, 18, .4]); globe.setAuto({ turn: 4 }); }
+  if (s === 'hosting') { globe.goto([globe.lon, 18, .46]); globe.setAuto({ turn: 4 }); }
   if (s === 'space') { globe.goto([globe.lon, 52, .46]); globe.setAuto({ turn: 4 }); }
   if (s === 'storms') { globe.frameOn(stormList().filter(x => x.on && trackOf(x.id)).flatMap(x => trackOf(x.id).points.map(p => [p[1], p[2]]))); globe.setAuto({ sway: 8 }); }
   if (s === 'outages') { const o = state.outages?.list.some(o => !o.until); globe.setAuto(o ? { sway: 14 } : { turn: 4 }); }

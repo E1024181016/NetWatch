@@ -28,10 +28,13 @@ static REGION: &[(&str, (&str, &str, [f64; 2]))] = &[
     ("a:ap-southeast-3", ("雅加達", "id", [106.8, -6.2])), ("a:ap-southeast-4", ("墨爾本", "au", [145.0, -37.8])), ("a:ap-southeast-5", ("吉隆坡", "my", [101.7, 3.1])), ("a:ap-southeast-7", ("曼谷", "th", [100.5, 13.75])),
     ("a:cn-north-1", ("北京", "cn", [116.4, 39.9])), ("a:cn-northwest-1", ("寧夏", "cn", [105.2, 37.5])), ("a:ca-central-1", ("蒙特婁", "ca", [-73.6, 45.5])), ("a:ca-west-1", ("卡加利", "ca", [-114.1, 51.0])),
     ("a:eu-central-1", ("法蘭克福", "de", [8.7, 50.1])), ("a:eu-central-2", ("蘇黎世", "ch", [8.5, 47.4])), ("a:eu-north-1", ("斯德哥爾摩", "se", [18.1, 59.3])), ("a:eu-south-1", ("米蘭", "it", [9.2, 45.5])), ("a:eu-south-2", ("薩拉戈薩", "es", [-0.9, 41.65])),
-    ("a:eu-west-1", ("都柏林", "ie", [-6.3, 53.3])), ("a:eu-west-2", ("倫敦", "gb", [-0.1, 51.5])), ("a:eu-west-3", ("巴黎", "fr", [2.35, 48.9])), ("a:il-central-1", ("特拉維夫", "il", [34.8, 32.1])), ("a:me-south-1", ("巴林", "bh", [50.6, 26.2])),
+    ("a:eu-west-1", ("都柏林", "ie", [-6.3, 53.3])), ("a:eu-west-2", ("倫敦", "gb", [-0.1, 51.5])), ("a:eu-west-3", ("巴黎", "fr", [2.35, 48.9])), ("a:il-central-1", ("特拉維夫", "il", [34.8, 32.1])), ("a:me-central-1", ("阿聯", "ae", [54.9, 24.9])), ("a:ap-southeast-6", ("奧克蘭", "nz", [174.8, -36.85])), ("a:me-south-1", ("巴林", "bh", [50.6, 26.2])),
     ("a:af-south-1", ("開普敦", "za", [18.4, -33.9])), ("a:mx-central-1", ("克雷塔羅", "mx", [-100.4, 20.6])), ("a:sa-east-1", ("聖保羅", "br", [-46.6, -23.5])),
     ("a:us-east-1", ("維吉尼亞", "us", [-77.5, 39.0])), ("a:us-east-2", ("俄亥俄", "us", [-83.0, 40.0])), ("a:us-west-1", ("舊金山", "us", [-122.4, 37.8])), ("a:us-west-2", ("奧勒岡", "us", [-121.2, 45.6])),
 ];
+
+#[cfg(test)]
+pub fn ids() -> impl Iterator<Item = &'static str> { REGION.iter().map(|r| &r.0[2..]) }
 
 type Row = (u32, u8, String);
 /// 依位址排序，各網段彼此不重疊或完全包含
@@ -77,11 +80,15 @@ impl Nets {
     pub fn new(v: &Value) -> Self { Self(serde_json::from_value(v.clone()).unwrap_or_default()) }
     pub fn find(&self, ip: &str, asn: Option<u32>) -> Found {
         if asn.is_some_and(|a| ENTRY_ASN.contains(&a)) { return Found { entry: true, place: None }; }
-        let Ok(ip) = ip.parse::<Ipv4Addr>().map(u32::from) else { return Found::default() };
+        let Some(r) = self.region(ip) else { return Found::default() };
+        Found { entry: r == ENTRY, place: get(REGION, r).map(|(c, cc, at)| Place { city: Some(c.into()), cc: Some(cc.into()), at: Some(at) }) }
+    }
+    /// 位址所屬的地區代號，例如 g:asia-east1
+    pub fn region(&self, ip: &str) -> Option<&str> {
+        let ip = ip.parse::<Ipv4Addr>().map(u32::from).ok()?;
         // 由最接近的起點往前找，第一個包含此位址的就是最小的網段；往前最多到同一個 /8
         let n = self.0.partition_point(|r| r.0 <= ip);
-        let Some(r) = self.0[..n].iter().rev().take_while(|r| r.0 >> 24 == ip >> 24).find(|r| end(r) >= ip) else { return Found::default() };
-        Found { entry: r.2 == ENTRY, place: get(REGION, r.2.as_str()).map(|(c, cc, at)| Place { city: Some(c.into()), cc: Some(cc.into()), at: Some(at) }) }
+        self.0[..n].iter().rev().take_while(|r| r.0 >> 24 == ip >> 24).find(|r| end(r) >= ip).map(|r| r.2.as_str())
     }
 }
 

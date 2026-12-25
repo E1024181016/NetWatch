@@ -363,7 +363,7 @@ export class Globe {
       for (const { s, p } of on2) put(p[0], p[1], s.name, '#ecd9ff', 11, 'r:' + s.name, s.icons);
       this.spots = []; this.shown = []; return;
     }
-    if (this.marks) for (const { m, p } of this.marks.map(m => ({ m, p: this.pr(m.v) })).filter(x => on(x.p))) { boxes.push([p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8]); put(p[0], p[1], m.name, C.ink, 13, 'm:' + m.key); }
+    if (this.marks) for (const { m, p } of this.marks.filter(m => m.name && (!m.near || this.z >= m.near)).sort((a, b) => (a.near ?? 0) - (b.near ?? 0)).map(m => ({ m, p: this.pr(m.v) })).filter(x => on(x.p))) { boxes.push([p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8]); put(p[0], p[1], m.name, C.ink, 13, 'm:' + m.key); }
     if (this.bare) { this.spots = []; this.shown = []; return; }
     this.spots = this.faults.map(f => ({ f, p: this.pr(f.v) })).filter(s => on(s.p));
     for (const s of this.spots) boxes.push([s.p[0] - 9, s.p[1] - 9, s.p[0] + 9, s.p[1] + 9]);
@@ -577,6 +577,7 @@ export class Globe {
   drawMarks(g, t, still) {
     this.marks.forEach((m, i) => {
       const p = this.pr(m.v); if (p[2] <= 0) return;
+      if (m.dot) { g.globalAlpha = m.dot < 2 ? .7 : 1; g.fillStyle = m.tone; g.beginPath(); g.arc(p[0], p[1], m.dot * Math.min(1.5, Math.max(1, this.z)), 0, 7); g.fill(); g.globalAlpha = 1; return; }
       if (m.live && !still) for (const o of [0, .5]) { const k = (t / 2400 + o + i * .17) % 1; g.globalAlpha = (1 - k) * .8; g.strokeStyle = m.tone; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], 8 + k * 34, 0, 7); g.stroke(); }
       if (m.live) { const q = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], 26); q.addColorStop(0, m.tone); q.addColorStop(1, 'rgba(0,0,0,0)'); g.globalAlpha = .5; g.fillStyle = q; g.beginPath(); g.arc(p[0], p[1], 26, 0, 7); g.fill(); }
       g.globalAlpha = 1; g.fillStyle = m.live ? m.tone : C.bg; g.strokeStyle = m.tone; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], m.live ? 6 : 4.5, 0, 7); g.fill(); g.stroke();
@@ -595,7 +596,7 @@ export class Globe {
     const near = (p, r) => p && p[2] > 0 && Math.hypot(p[0] - x, p[1] - y) < r;
     if (this.sats) return this.pickSat(x, y);
     if (this.storms) { const i = this.storms.findIndex(s => near(this.pr(s.at), 18)); return i < 0 ? null : { storm: this.storms[i].id }; }
-    if (this.marks) { const m = this.marks.find(m => near(this.pr(m.v), 14)); return m ? { mark: m.key } : null; }
+    if (this.marks) { let best = 14, id = null; for (const m of this.marks) { const p = this.pr(m.v); if (p[2] <= 0) continue; const d = Math.hypot(p[0] - x, p[1] - y) + (m.dot < 2 ? 3 : 0); if (d < best) { best = d; id = m.key; } } return id ? { mark: id } : null; }
     if (this.route?.live) return this.pickLive(x, y);
     const f = this.spots?.find(s => near(s.p, 12)); if (f) return { fault: f.f };
     const n = this.shown?.find(s => near(s.p, 11)); if (n) return { node: n.n };

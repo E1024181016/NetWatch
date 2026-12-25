@@ -23,6 +23,7 @@ mod serve;
 mod services;
 mod settings;
 mod sources;
+mod skycloud;
 mod skywx;
 mod speed;
 mod stats;
