@@ -26,7 +26,8 @@ function geo(line) {
   return { line, levels, c, far, sin: far >= Math.SQRT2 ? 1 : far * Math.sqrt(1 - far * far / 4) };
 }
 let PX = new Float64Array(8192), PY = new Float64Array(8192), PZ = new Float64Array(8192);
-const CLASSIC = { dom: '#5be08f', land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', glow: '#4cc9ff', ink: '#e4f4fb', bg: '#050d16' };
+// w0 至 w4 只用來區分全球海纜，避開代表障礙的紅、黃
+const CLASSIC = { w0: '#3aa8ff', w1: '#35d6e0', w2: '#8f8cff', w3: '#4fd6a0', w4: '#c08cf0', dom: '#5be08f', land: '#1c4c64', coast: '#4b9dbd', other: 'rgba(92,150,184,.26)', grid: 'rgba(90,190,230,.10)', ok: '#3aa8ff', partial: '#fbb315', cut: '#ff5558', plan: '#7f9bad', glow: '#4cc9ff', ink: '#e4f4fb', bg: '#050d16' };
 // 全息風格：陸地以點陣呈現，海纜與大氣改用青色
 const HOLO = { ...CLASSIC, land: 'rgba(30,120,150,.2)', coast: '#45d9e0', other: 'rgba(120,130,235,.27)', grid: 'rgba(61,240,234,.13)', ok: '#29dfe6', plan: '#8f8fc4', glow: '#3df0ea', bg: '#030817' };
 const C = { ...CLASSIC };
@@ -59,12 +60,12 @@ export class Globe {
   }
   sort() {
     const rank = { plan: 0, dom: 1, ok: 2, partial: 3, cut: 4 };
-    this.order = [...this.mine].sort((a, b) => rank[this.status[a.id] ?? 'ok'] - rank[this.status[b.id] ?? 'ok']);
+    this.order = [...this.mine].sort((a, b) => (rank[this.status[a.id]] ?? 2) - (rank[this.status[b.id]] ?? 2));
   }
-  /** 突顯哪些海纜與登陸站：{ids, landings, places}，null 為台灣；places 為其他國家畫面上的國名標籤 */
+  /** 突顯哪些海纜與登陸站：{ids, landings, places, all}，all 為全球海纜；null 為台灣；places 為其他國家畫面上的國名標籤 */
   choose(set) {
-    const { ids, landings, places } = set ?? this.home;
-    this.landings = landings.map(l => ({ ...l, v: vec(l.at) })); this.places = places?.map(p => ({ ...p, v: vec(p.at) })) ?? null;
+    const { ids, landings, places } = set ?? this.home; this.all = !!set?.all;
+    this.landings = landings.map(l => ({ ...l, v: vec(l.at) })); this.setPlaces(places);
     this.mine = this.cables.filter(c => ids.has(c.id)); this.others = this.cables.filter(c => !ids.has(c.id));
     this.flow = this.mine.flatMap(c => c.v.map(({ line }) => {
       const len = [0]; for (let i = 1; i < line.length; i++) len.push(len[i - 1] + Math.hypot(...line[i].map((x, k) => x - line[i - 1][k])) / D);
@@ -72,6 +73,7 @@ export class Globe {
     })).filter(f => f.total > .4);
     this.hot = null; this.pxView = null; this.sort(); this.dirty = true;
   }
+  setPlaces(places) { this.places = places?.map(p => ({ ...p, v: vec(p.at) })) ?? null; this.dirty = true; }
   /** 飛到能看見這些地點的位置 */
   frameOn(points) {
     const V = points.map(vec), c = V.reduce((s, v) => s.map((x, d) => x + v[d]), [0, 0, 0]), m = Math.hypot(...c) || 1;
@@ -292,13 +294,20 @@ export class Globe {
     for (const c of this.others) for (const l of c.v) this.path(g, l);
     g.stroke();
     g.lineJoin = 'round';
+    // 全球海纜有數百條，同色的合併成一次描繪，拖曳時才順暢
+    const sets = [], same = new Map();
     for (const c of this.order) {
       const s = this.status[c.id] ?? 'ok';
-      g.beginPath(); for (const l of c.v) this.path(g, l);
+      if (!this.all || c.id === this.focus || s === 'cut' || s === 'partial') sets.push([s, [c], c.id]);
+      else if (same.has(s)) same.get(s).push(c); else { const list = [c]; same.set(s, list); sets.push([s, list, null]); }
+    }
+    if (this.all && this.focus) sets.sort((a, b) => (a[2] === this.focus) - (b[2] === this.focus));
+    for (const [s, list, id] of sets) {
+      g.beginPath(); for (const c of list) for (const l of c.v) this.path(g, l);
       g.strokeStyle = C[s]; g.setLineDash(s === 'plan' ? [4, 5] : []);
-      const dim = this.focus ? (c.id === this.focus ? 1 : .13) : this.route ? .13 : 1;
-      if (s !== 'plan') { g.globalAlpha = .16 * dim; g.lineWidth = 7; g.stroke(); }
-      g.globalAlpha = (s === 'plan' ? .7 : .95) * dim; g.lineWidth = s === 'ok' || s === 'dom' ? 1.4 : s === 'plan' ? 1 : 2.2; g.stroke();
+      const dim = this.focus ? (id === this.focus ? 1 : .13) : this.route ? .13 : 1;
+      if (s !== 'plan' || this.all && id && id === this.focus) { g.globalAlpha = (this.all ? .1 : .16) * dim; g.lineWidth = this.all ? 5 : 7; g.stroke(); }
+      g.globalAlpha = (s === 'plan' ? .7 : .95) * dim; if (this.all && id && id === this.focus) { g.globalAlpha = 1; if (s === 'plan') g.strokeStyle = '#e4f4fb'; g.lineWidth = 2.6; } else g.lineWidth = s === 'plan' ? 1 : s === 'cut' || s === 'partial' ? 2.2 : this.all && id !== this.focus ? 1.1 : 1.4; g.stroke();
       g.globalAlpha = 1;
     }
     g.setLineDash([]);
@@ -405,7 +414,7 @@ export class Globe {
       const tail = this.holo ? [new Path2D(), new Path2D(), new Path2D()] : null, back = Math.min(1.1, .9 / this.z);
       const at = (f, d) => { let lo = 0, hi = f.len.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; f.len[m] <= d ? lo = m : hi = m; } const k = (d - f.len[lo]) / (f.len[hi] - f.len[lo] || 1), a = f.line[lo], b = f.line[hi]; return this.pr([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]); };
       for (const f of this.flow) {
-        if (!['ok', 'dom'].includes(this.status[f.c.id] ?? 'ok') || (this.focus ? f.c.id !== this.focus : this.route)) continue;
+        if (['plan', 'partial', 'cut'].includes(this.status[f.c.id]) || (this.focus ? f.c.id !== this.focus : this.route)) continue;
         for (let d = (t / 1000 * speed + f.seed * gap) % gap; d < f.total; d += gap) {
           const p = at(f, d);
           if (p[2] > 0 && p[0] > -4 && p[1] > -4 && p[0] < W + 4 && p[1] < H + 4) { halo.moveTo(p[0] + 3.6, p[1]); halo.arc(p[0], p[1], 3.6, 0, 7); core.moveTo(p[0] + 1.4, p[1]); core.arc(p[0], p[1], 1.4, 0, 7);
@@ -504,7 +513,7 @@ export class Globe {
     for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, e => {
       touches.delete(e.pointerId); if (touches.size < 2) pinch = 0;
       // 觸控沒有滑過的動作，改以輕點顯示說明
-      if (n === 'pointerup' && e.pointerType === 'touch' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 8) { const b = c.getBoundingClientRect(), h = this.pick(e.clientX - b.left, e.clientY - b.top); this.set(h?.cable ?? null); this.onHover(h, e); }
+      if (n === 'pointerup' && e.pointerType === 'touch' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 8) { const b = c.getBoundingClientRect(), h = this.pick(e.clientX - b.left, e.clientY - b.top); this.set(h?.cable ?? null); this.onHover(h, e); this.onClick?.(h); }
       if (n === 'pointerup' && e.pointerType !== 'touch' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) { const b = c.getBoundingClientRect(); this.onClick?.(this.pick(e.clientX - b.left, e.clientY - b.top)); }
       // 以放開前約 80 毫秒的平均速度滑行；停住再放開則不滑
       const a = trail.find(p => e.timeStamp - p[0] < 80), b = trail.at(-1);
