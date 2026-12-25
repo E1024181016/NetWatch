@@ -48,7 +48,7 @@ fn parse(id: u16, d: &[u8]) -> Option<Packet> {
     let p = 8 + n * 2;
     Some(Packet { tcp, send, pid: u(0), size: u(4), dst: (ip(8), port(p)), src: (ip(8 + n), port(p + 2)) })
 }
-/// 每條 TCP 連線從送出資料到收到下一筆資料的時間。伺服器藏在全球入口後面時，ping 只量得到入口，只能這樣估計。
+/// 每條 TCP 連線從送出資料到收到下一筆資料的時間。伺服器藏在 Anycast 入口後面時，ping 只量得到入口，只能這樣估計。
 /// 伺服器主動推送的資料會混入較短的值，因此取中位數；包含伺服器處理的時間
 #[derive(Default)]
 struct Talks { wait: HashMap<(Key, u16), i64>, got: HashMap<Key, (VecDeque<u32>, i64)> }

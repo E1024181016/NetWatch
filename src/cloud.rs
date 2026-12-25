@@ -1,4 +1,4 @@
-//! 雲端業者公布的位址清單：分辨「全球入口」（同一個 IP 在各地都有，後面的伺服器看不到）與固定機房。
+//! 雲端業者公布的位址清單：分辨「Anycast 入口」（同一個 IP 在各地都有，後面的伺服器看不到）與固定機房。
 //! 清單整份下載後在本機比對，不會把要查的位址送出去
 use crate::routes::Place;
 use crate::tables::get;
@@ -9,7 +9,7 @@ use std::net::Ipv4Addr;
 const GOOGLE: &str = "https://www.gstatic.com/ipranges/cloud.json";
 const AWS: &str = "https://ip-ranges.amazonaws.com/ip-ranges.json";
 const ENTRY: &str = "*";
-/// 整個網路都是全球入口的業者：Cloudflare、Fastly
+/// 整個網路都是 Anycast 入口的業者：Cloudflare、Fastly
 const ENTRY_ASN: [u32; 2] = [13335, 54113];
 /// 機房代號對應城市；Google 以 g:、AWS 以 a: 開頭
 static REGION: &[(&str, (&str, &str, [f64; 2]))] = &[

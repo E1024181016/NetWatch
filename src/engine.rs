@@ -130,7 +130,7 @@ impl Engine {
         if !c.blocking.platforms.is_empty() { self.repeat("封鎖檢查", 1, c.blocking.interval_sec, |e| e.block_round()); }
         // 清單約 12 MB，每天只抓一次；失敗時每小時重試
         self.repeat("封鎖清單", 15, 3600, |e| if !os::metered() && e.stale("blocklist", DAY) { e.refresh("blocklist", || { let r = blocking::fetch_list()?; e.db.set_blocklist(&r).map_err(|x| x.to_string())?; Ok(blocking::list_stats(&r, &e.cfg.blocking.platforms)) }); });
-        // 用來分辨雲端的全球入口與固定機房；約 3 MB，每週更新一次
+        // 用來分辨雲端的 Anycast 入口與固定機房；約 3 MB，每週更新一次
         self.repeat("雲端位址", 5, 3600, |e| if !os::metered() && e.stale("clouds", 7 * DAY) { e.refresh("clouds", cloud::fetch); });
         self.repeat("路由", 6, 180, |e| e.route_round()); // 等端點位址解析完成
         self.repeat("DNS 路徑", 6, 180, |e| e.dns_path_round());
