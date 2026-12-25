@@ -33,6 +33,8 @@ const HOLO = { ...CLASSIC, land: 'rgba(30,120,150,.2)', coast: '#45d9e0', other:
 const C = { ...CLASSIC };
 const LEVEL = { ok: '#35d07f', partial: '#fbb315', degraded: '#f18a59', down: '#ff5558', learning: '#8aa3b3' };
 
+// 三種衛星的顏色
+export const SAT = { starlink: '#4cc9ff', oneweb: '#7dea9a', geo: '#ffcf5c' };
 export const VIEWS = { tw: [121, 24.4, 6.2], asia: [122, 17, 1.02], globe: [150, 18, .46] };
 
 export class Globe {
@@ -424,6 +426,7 @@ export class Globe {
     if (this.hot) { const c = this.mine.find(x => x.id === this.hot); g.beginPath(); for (const l of c.v) this.path(g, l); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     if (this.route) this.drawRoute(g, t, still);
     if (this.marks) this.drawMarks(g, t, still);
+    if (this.sats) this.drawSats(g, still);
     if (!still && !this.bare) {
       const speed = Math.min(9, 5 / this.z), gap = Math.max(1.6, 16 / this.z);
       const halo = new Path2D(), core = new Path2D(), W = this.w, H = this.h; // 合併成兩次填色
@@ -479,6 +482,57 @@ export class Globe {
     g.lineCap = 'butt';
     for (const s of this.route.stops) { const p = this.pr(s.v); if (p[2] > 0) { g.fillStyle = C.bg; g.strokeStyle = '#c48cff'; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], 4.5, 0, 7); g.fill(); g.stroke(); } }
   }
+  /** 衛星圖層：{fleet, all, kinds, near:[{i}], pick, home, orbit}；null 關閉。all 顯示全部，否則只畫台灣上空的 */
+  setSats(s) { this.sats = s; this.dirty = true; }
+  /** 同步衛星遠在 6.6 個地球半徑外，拉近到 1.5 以便與地球同時看見 */
+  lift(v) { const r = Math.hypot(v[0], v[1], v[2]); return r > 3 ? v.map(x => x * 1.5 / r) : v; }
+  /** 沒有被地球擋住時回傳畫面座標 */
+  satAt(v) { if (!v[0] && !v[1]) return null; const p = this.pr(this.lift(v)); return p[2] > 0 || Math.hypot(p[0] - this.w / 2, p[1] - this.h / 2) > this.R ? p : null; }
+  drawSats(g, still) {
+    const S = this.sats, F = S.fleet, { w, h, e, n, u, R } = this, X = w / 2, Y = h / 2, P = F.pos;
+    F.tick(Date.now()); g.lineCap = 'round';
+    if (S.all) { // 上萬個點，同色一次畫完
+      const q = Math.max(1.3, Math.min(2.6, R / 260)), R2 = R * R, spare = {};
+      for (const k in SAT) spare[k] = new Path2D();
+      for (let i = 0, k = 0; i < F.sats.length; i++, k += 3) {
+        const kind = F.sats[i].kind; if (!S.kinds.has(kind)) continue;
+        let a = P[k], b = P[k + 1], c = P[k + 2]; if (!a && !b) continue;
+        if (kind === 'geo') { const m = 1.5 / Math.sqrt(a * a + b * b + c * c); a *= m; b *= m; c *= m; }
+        const x = (a * e[0] + b * e[1]) * R, y = (a * n[0] + b * n[1] + c * n[2]) * R;
+        if (a * u[0] + b * u[1] + c * u[2] <= 0 && x * x + y * y < R2) continue;
+        if (x < -X || x > X || y < -Y || y > Y) continue;
+        const z = kind === 'geo' ? q * 1.5 : q; spare[kind].rect(X + x - z / 2, Y - y - z / 2, z, z);
+      }
+      g.globalAlpha = .9; for (const k in SAT) { g.fillStyle = SAT[k]; g.fill(spare[k]); } g.globalAlpha = 1;
+    }
+    const H = this.pr(vec(S.home)), line = (pts, color, width, alpha, dash = []) => { g.beginPath(); let pen = false; for (const v of pts) { const p = this.satAt(v); if (!p) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; } g.strokeStyle = color; g.lineWidth = width; g.globalAlpha = alpha; g.setLineDash(dash); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; };
+    if (S.orbit) line(S.orbit, '#fff', 1.4, .75, [6, 5]);
+    const list = S.near.map(x => ({ i: x.i, kind: F.sats[x.i].kind, p: this.satAt(F.at(x.i)) })).filter(x => x.p);
+    if (!S.all) {
+      if (S.ring) line(S.ring, C.glow, 1.2, .5, [3, 6]);
+      if (H[2] > 0) for (const x of list) if (x.kind !== 'geo') { g.beginPath(); g.moveTo(H[0], H[1]); g.lineTo(x.p[0], x.p[1]); g.strokeStyle = SAT[x.kind]; g.lineWidth = 1; g.globalAlpha = .16; g.stroke(); g.globalAlpha = 1; }
+      for (const x of list) { // 尾巴為過去一分多鐘走過的路
+        const k = x.i * 3, back = (F.a[k] - F.b[k]), t = [back * 8, (F.a[k + 1] - F.b[k + 1]) * 8, (F.a[k + 2] - F.b[k + 2]) * 8], q = x.kind === 'geo' ? null : this.satAt(F.at(x.i).map((v, d) => v + t[d]));
+        if (q) { const c = g.createLinearGradient(x.p[0], x.p[1], q[0], q[1] + .01); c.addColorStop(0, SAT[x.kind]); c.addColorStop(1, 'rgba(0,0,0,0)'); g.strokeStyle = c; g.lineWidth = 2; g.beginPath(); g.moveTo(x.p[0], x.p[1]); g.lineTo(q[0], q[1]); g.stroke(); }
+        g.fillStyle = SAT[x.kind]; g.beginPath(); g.arc(x.p[0], x.p[1], x.kind === 'geo' ? 2.4 : 3.4, 0, 7); g.fill();
+      }
+    }
+    if (H[2] > 0) { g.fillStyle = C.bg; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(H[0], H[1], 4.5, 0, 7); g.fill(); g.stroke(); this.tag(g, H, '台灣'); }
+    const p = S.pick != null && this.satAt(F.at(S.pick));
+    if (p) {
+      if (S.linked && H[2] > 0) { g.beginPath(); g.moveTo(H[0], H[1]); g.lineTo(p[0], p[1]); g.strokeStyle = '#fff'; g.lineWidth = 1.8; g.globalAlpha = .85; g.stroke(); g.globalAlpha = 1; }
+      g.fillStyle = SAT[F.sats[S.pick].kind]; g.beginPath(); g.arc(p[0], p[1], 5, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.stroke(); this.tag(g, p, F.sats[S.pick].name);
+    }
+    g.lineCap = 'butt';
+  }
+  tag(g, p, text) { g.font = '600 13px Bahnschrift, "Microsoft JhengHei UI", sans-serif'; g.lineJoin = 'round'; const w = g.measureText(text).width, x = p[0] + 14 + w > this.w ? p[0] - 14 - w : p[0] + 14; g.lineWidth = 4; g.strokeStyle = 'rgba(4,13,23,.85)'; g.strokeText(text, x, p[1] + 4); g.fillStyle = C.ink; g.fillText(text, x, p[1] + 4); }
+  pickSat(x, y) {
+    const S = this.sats, F = S.fleet; let best = 11, id = null;
+    const test = i => { const p = this.satAt(F.at(i)); if (p) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < best) { best = d; id = i; } } };
+    if (S.all) F.sats.forEach((s, i) => S.kinds.has(s.kind) && test(i)); else S.near.forEach(s => test(s.i));
+    if (S.pick != null) test(S.pick);
+    return id == null ? null : { sat: id };
+  }
   /** 在地球上標示地點：[{key, name, at, tone, live}]，live 會閃動；null 清除 */
   setMarks(list) {
     const key = JSON.stringify(list); if (key === this.markKey) return;
@@ -503,6 +557,7 @@ export class Globe {
   pick(x, y) {
     x /= this.k ?? 1; y /= this.k ?? 1;
     const near = (p, r) => p && p[2] > 0 && Math.hypot(p[0] - x, p[1] - y) < r;
+    if (this.sats) return this.pickSat(x, y);
     if (this.marks) { const m = this.marks.find(m => near(this.pr(m.v), 14)); return m ? { mark: m.key } : null; }
     if (this.route?.live) return this.pickLive(x, y);
     const f = this.spots?.find(s => near(s.p, 12)); if (f) return { fault: f.f };

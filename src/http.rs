@@ -51,6 +51,7 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
             let _d = Done(|| TESTING.store(false, Ordering::SeqCst));
             json_out(200, &match e.test_note() { None => json!({ "webhook": null }), Some(Ok(())) => json!({ "webhook": true }), Some(Err(x)) => json!({ "webhook": false, "error": x }) })
         }
+        (false, "/api/sats") => json_out(200, &e.sats(q("auto").is_some())),
         (false, "/api/map") => json_out(200, &e.map()),
         (true, "/api/dnscheck") => {
             let Some(d) = blocking::clean_domain(&q("domain").unwrap_or_default()) else { return err(400, "請輸入正確的網域，例如 example.com") };

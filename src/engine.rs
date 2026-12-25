@@ -86,7 +86,7 @@ fn mobile() -> Value { json!({ "net": os::net().map(|n| n.name), "metered": os::
 #[cfg(not(target_os = "android"))]
 fn mobile() -> Value { Value::Null }
 fn capacity(id: &str) -> Value { json!(get(T::CAPACITY, id).map(|(t, more, old, src)| json!({ "tbps": t, "more": more, "old": old, "src": src }))) }
-const SOURCES: [&str; 9] = ["outages", "clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
+const SOURCES: [&str; 10] = ["sats", "outages", "clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
 /// 地圖已移除的舊海纜
 const APCN2: [&str; 5] = ["jp", "kr", "cn", "hk", "sg"];
 
@@ -583,6 +583,28 @@ impl Engine {
             }
             Err(e) => { log!("來源 {k} 更新失敗：{e}"); lock(&self.m).src.entry(k).or_default().error = Some(e); None }
         }
+    }
+    /// 衛星軌道：有人要看時才抓，一天一次。對方拒絕後 2 小時內不再嘗試；auto 為自動播放，行動數據下不抓
+    /// 在背景下載，busy 表示還在下載；有舊資料時先回傳舊的
+    pub fn sats(self: &Arc<Self>, auto: bool) -> Value {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let wait = self.db.get::<i64>("sats:wait").map_or(0, |x| x.0);
+        if self.stale("sats", DAY) && now() > wait && os::online() && !(auto && os::metered()) && !BUSY.swap(true, SeqCst) {
+            let e = self.clone();
+            std::thread::spawn(move || {
+                struct Done;
+                impl Drop for Done { fn drop(&mut self) { BUSY.store(false, SeqCst); } }
+                let _d = Done;
+                e.refresh("sats", sources::fetch_sats);
+                let bad = lock(&e.m).src.get("sats").and_then(|s| s.error.clone());
+                if let Some(x) = bad { e.db.set("sats:wait", &(now() + if x.starts_with("HTTP") || x.starts_with("格式") { DAY / 12 } else { 120_000 })); }
+            });
+        }
+        let busy = BUSY.load(SeqCst);
+        let m = lock(&self.m);
+        let s = m.src.get("sats");
+        json!({ "busy": busy, "ts": s.and_then(|s| s.ts), "error": s.and_then(|s| s.error.clone()).filter(|_| !busy), "data": s.and_then(|s| s.data.as_deref()) })
     }
     fn refresh_faults(&self) {
         let cables = Self::data(&lock(&self.m), "cables");

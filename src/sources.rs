@@ -242,6 +242,32 @@ pub fn fetch_outages(old: Option<(&Value, i64)>) -> Res {
     Ok(json!({ "list": parse_outages(&raws) }))
 }
 
+// ---------- 衛星軌道 ----------
+const SAT_COLS: [&str; 8] = ["EPOCH", "MEAN_MOTION", "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER", "MEAN_ANOMALY", "BSTAR"];
+/// 只留推算位置需要的欄位
+pub fn parse_sats(csv: &str) -> Result<String, String> {
+    let bad = || String::from("格式已變更");
+    let mut rows = csv.lines();
+    let head: Vec<&str> = rows.next().ok_or_else(bad)?.trim().split(',').collect();
+    if head.first() != Some(&"OBJECT_NAME") { return Err(bad()); }
+    let at: Vec<usize> = SAT_COLS.iter().map(|c| head.iter().position(|h| h == c)).collect::<Option<_>>().ok_or_else(bad)?;
+    let mut out = String::with_capacity(csv.len() / 2);
+    for r in rows {
+        let f: Vec<&str> = r.trim().split(',').collect();
+        if f.len() != head.len() { continue; }
+        out.push_str(f[0].trim_matches('"'));
+        for &i in &at { out.push(','); out.push_str(f[i]); }
+        out.push('\n');
+    }
+    if out.is_empty() { Err(bad()) } else { Ok(out) }
+}
+/// CelesTrak 要求只抓需要的、每次更新只抓一次，遇到錯誤就停止，不可反覆重試
+pub fn fetch_sats() -> Res {
+    let kinds = ["starlink", "oneweb", "geo"]; // 對方忙碌時光是回應就要等十幾秒，同時抓比較快
+    let got = par(&kinds, |g| get_text(&format!("https://celestrak.org/NORAD/elements/gp.php?GROUP={g}&FORMAT=csv"), 120).and_then(|t| parse_sats(&t)));
+    kinds.iter().zip(got).map(|(g, r)| Ok((g.to_string(), json!(r?)))).collect::<Result<serde_json::Map<_, _>, String>>().map(Value::Object)
+}
+
 // ---------- 由「距某地約 N 公里」推估障礙位置 ----------
 pub fn km(a: [f64; 2], b: [f64; 2]) -> f64 {
     let r = std::f64::consts::PI / 180.0;
@@ -304,6 +330,14 @@ mod tests {
         let two = json!([[[121.41, 25.18], [118.4, 24.4]], [[121.41, 25.18], [120.49, 26.37]]]);
         assert!(locate_fault("距淡水沙崙約150公里處", &two, segment_filter("臺馬二號海纜")).unwrap()[1] > 25.8);
         assert_eq!(locate_fault("距某地約5公里處", &json!([[[0, 0], [1, 1]]]), |_| true), None);
+    }
+    #[test]
+    fn sats() {
+        let h = "OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,CLASSIFICATION_TYPE,NORAD_CAT_ID,ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT\r\n";
+        let r = "STARLINK-1008,2019-074B,2026-12-25T05:26:41.610336,15.74209090,.00039973,53.1421,215.1578,114.2537,245.8900,0,U,44714,999,39410,.98132793E-3,.145772E-2,0\r\n";
+        assert_eq!(parse_sats(&format!("{h}{r}壞掉的一行\r\n")).unwrap(), "STARLINK-1008,2026-12-25T05:26:41.610336,15.74209090,.00039973,53.1421,215.1578,114.2537,245.8900,.98132793E-3\n");
+        assert!(parse_sats("GP data has not updated since your last download").is_err());
+        assert!(parse_sats(h).is_err());
     }
     #[test]
     fn outages() {

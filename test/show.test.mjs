@@ -4,6 +4,7 @@ import { playlist, Player } from '../public/show.js';
 test('輪播：沒有連線或在手機上時略過即時連線', () => {
   assert.deepEqual(playlist({ places: 2 }), ['world', 'nation', 'live', 'outages']);
   assert.deepEqual(playlist({ places: 0 }), ['world', 'nation', 'outages']);
+  assert.deepEqual(playlist({ places: 1, sats: 9 }), ['world', 'nation', 'live', 'sats', 'outages']);
   assert.deepEqual(playlist({ places: 2, mobile: true }), ['world', 'nation', 'outages']);
 });
 test('輪播：進度、暫停、前後切換與清單改變', () => {
