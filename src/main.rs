@@ -7,6 +7,7 @@ mod db;
 mod desktop;
 mod dnspath;
 mod engine;
+mod games;
 mod http;
 #[path = "win.rs"]
 mod os;
@@ -20,6 +21,7 @@ mod stats;
 mod tables;
 mod traffic;
 mod util;
+mod webpage;
 
 use std::fs;
 use std::path::{Path, PathBuf};

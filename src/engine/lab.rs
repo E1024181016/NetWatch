@@ -1,7 +1,7 @@
 //! 使用者自訂的監測目標、歷史統計、一鍵體檢與網速測試
 use super::*;
 use crate::checkup::{self, Facts, Line, Sample};
-use crate::{speed, stats};
+use crate::{games, speed, stats, webpage};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,7 +21,7 @@ pub struct Lab {
     /// 測速期間暫停例行量測，避免把自己造成的延遲當成異常
     pub quiet: AtomicBool,
     running: AtomicBool, cancel: AtomicBool,
-    check: Mutex<Value>, speed: Mutex<Value>,
+    check: Mutex<Value>, speed: Mutex<Value>, page: Mutex<Value>, game: Mutex<Value>,
     /// 同時選多個國家時依序查詢
     country: Mutex<()>,
     filling: Mutex<HashSet<String>>,
@@ -30,7 +30,7 @@ pub struct Lab {
 impl Lab {
     pub fn load(db: &Db) -> Lab {
         let get = |k| db.get::<Value>(k).map_or(Value::Null, |x| x.0);
-        Lab { mine: Mutex::new(Arc::new(db.get("mine").map(|x| x.0).unwrap_or_default())), down: Mutex::new(db.get("mineDown").map(|x| x.0).unwrap_or_default()), check: Mutex::new(get("check")), speed: Mutex::new(get("speed")), ..Default::default() }
+        Lab { mine: Mutex::new(Arc::new(db.get("mine").map(|x| x.0).unwrap_or_default())), down: Mutex::new(db.get("mineDown").map(|x| x.0).unwrap_or_default()), check: Mutex::new(get("check")), speed: Mutex::new(get("speed")), page: Mutex::new(get("page")), game: Mutex::new(get("game")), ..Default::default() }
     }
 }
 /// 「主機:連接埠」、IP、網域或網址；網址沒寫連接埠時依通訊協定決定
@@ -205,7 +205,8 @@ impl Engine {
 
     // ---------- 體檢與測速 ----------
     pub fn lab_view(&self) -> Value {
-        json!({ "running": self.lab.running.load(SeqCst), "check": *lock(&self.lab.check), "speed": *lock(&self.lab.speed), "speeds": self.db.get::<Value>("speeds").map_or(json!([]), |x| x.0), "metered": os::metered(),
+        json!({ "running": self.lab.running.load(SeqCst), "check": *lock(&self.lab.check), "speed": *lock(&self.lab.speed), "speeds": self.db.get::<Value>("speeds").map_or(json!([]), |x| x.0), "metered": os::metered(), "page": *lock(&self.lab.page), "game": *lock(&self.lab.game),
+            "games": games::GAMES.iter().map(|g| json!({ "id": g.id, "name": g.name, "note": g.note })).collect::<Vec<_>>(),
             "nodes": speed::NODES.iter().map(|n| json!({ "id": n.id, "name": n.name, "org": n.org, "group": n.group, "up": n.uploads() })).collect::<Vec<_>>() })
     }
     pub fn stop_lab(&self) { self.lab.cancel.store(true, SeqCst); }
@@ -216,13 +217,39 @@ impl Engine {
         std::thread::spawn(move || {
             let _free = Free(&e.lab);
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&e))).is_err() {
-                for x in [&e.lab.check, &e.lab.speed] { let mut v = lock(x); if v["running"] == true { *v = json!({ "at": now(), "error": "檢測時發生錯誤，請再試一次" }); } }
+                for x in [&e.lab.check, &e.lab.speed, &e.lab.page, &e.lab.game] { let mut v = lock(x); if v["running"] == true { *v = json!({ "at": now(), "error": "檢測時發生錯誤，請再試一次" }); } }
             }
         });
         true
     }
     pub fn start_check(self: &Arc<Self>) -> bool { self.begin(|e| e.check()) }
     pub fn start_speed(self: &Arc<Self>, node: &'static speed::Node) -> bool { self.begin(move |e| e.speed_test(node)) }
+    pub fn start_page(self: &Arc<Self>, url: url::Url, bare: bool) -> bool { self.begin(move |e| e.page_test(&url, bare)) }
+    pub fn start_game(self: &Arc<Self>, g: &'static games::Game) -> bool { self.begin(move |e| e.game_test(g)) }
+    /// 結果寫入記憶體與資料庫，補上時間與網路名稱
+    fn finish(&self, slot: &Mutex<Value>, key: &str, mut v: Value) {
+        (v["at"], v["net"]) = (json!(now()), json!(self.net_name()));
+        self.db.set(key, &v);
+        *lock(slot) = v;
+    }
+    fn page_test(&self, url: &url::Url, bare: bool) {
+        let show = |step: &str| *lock(&self.lab.page) = json!({ "running": true, "url": webpage::shown(url), "step": step });
+        let offline = || arr(&lock(&self.m).state["regions"]).iter().any(|r| r["domestic"] == true && r["state"] == "down");
+        let v = webpage::run(url, bare, offline, show);
+        self.finish(&self.lab.page, "page", v);
+    }
+    fn game_test(&self, g: &games::Game) {
+        *lock(&self.lab.game) = json!({ "running": true, "game": g.id });
+        let mut relays = Value::Null;
+        if g.id == "steam" {
+            let old = self.db.get::<Value>("relays");
+            relays = match old { Some((v, at)) if now() - at < DAY => v, old => match games::fetch_relays() {
+                Ok(v) => { self.db.set("relays", &v); v }
+                Err(e) => { log!("Steam 中繼站清單更新失敗：{e}"); let Some((v, _)) = old else { return self.finish(&self.lab.game, "game", json!({ "game": g.id, "error": format!("無法取得 Steam 中繼站清單：{e}") })) }; v }
+            } };
+        }
+        self.finish(&self.lab.game, "game", games::run(g, &relays));
+    }
     fn net_name(&self) -> Option<String> {
         #[cfg(target_os = "android")] { os::net().map(|n| n.name) }
         #[cfg(not(target_os = "android"))] { None }

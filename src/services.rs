@@ -14,7 +14,13 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, Default)]
 pub struct SvcRow { pub ts: i64, pub status: Option<i64>, pub err: Option<String>, pub total: Option<f64>, pub dns: Option<f64>, pub tcp: Option<f64>, pub tls: Option<f64>, pub ttfb: Option<f64> }
 #[derive(Default)]
-pub struct Visit { pub row: SvcRow, pub ip: Option<String>, pub headers: Vec<(String, String)>, pub responded: bool }
+pub struct Visit { pub row: SvcRow, pub ip: Option<String>, pub headers: Vec<(String, String)>, pub responded: bool,
+    /// 內容的位元組數與下載毫秒
+    pub body: Option<(u64, f64)> }
+/// body 為內容最多下載多少，0 代表只讀標頭
+pub struct Ask<'a> { pub host: &'a str, pub port: u16, pub tls: bool, pub path: &'a str, pub body: u64 }
+trait Wire: Read + Write {}
+impl<T: Read + Write> Wire for T {}
 
 #[allow(deprecated)] // 只用來量測公開網站的連線時間，不需要後量子演算法；另一套實作需額外的建置工具
 static TLS: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
@@ -26,7 +32,9 @@ static TLS: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
 });
 
 /// 全新連線量測四個階段。403/404/429 代表伺服器有在運作（多半是擋自動程式），只有 5xx 與連線失敗算異常
-pub fn visit(host: &str, path: &str, limit: Duration, v4_only: bool) -> Visit {
+pub fn visit(host: &str, path: &str, limit: Duration, v4_only: bool) -> Visit { open(&Ask { host, port: 443, tls: true, path, body: 0 }, limit, v4_only) }
+pub fn open(q: &Ask, limit: Duration, v4_only: bool) -> Visit {
+    let (host, port, path) = (q.host, q.port, q.path);
     let t0 = Instant::now();
     let mut v = Visit::default();
     let left = || limit.saturating_sub(t0.elapsed()).max(Duration::from_millis(1));
@@ -40,7 +48,7 @@ pub fn visit(host: &str, path: &str, limit: Duration, v4_only: bool) -> Visit {
     // 系統解析沒有逾時設定，放到另一個執行緒等待
     let (tx, rx) = std::sync::mpsc::channel();
     let h = host.to_string();
-    std::thread::spawn(move || { let _ = tx.send((h.as_str(), 443).to_socket_addrs().map(|x| x.collect::<Vec<_>>())); });
+    std::thread::spawn(move || { let _ = tx.send((h.as_str(), port).to_socket_addrs().map(|x| x.collect::<Vec<_>>())); });
     let mut addrs: Vec<SocketAddr> = match rx.recv_timeout(left()) { Ok(Ok(a)) => a, Ok(Err(_)) => fail!("DNS 解析", "失敗"), Err(_) => fail!("DNS 解析", "逾時") };
     addrs.sort_by_key(|a| a.is_ipv6());
     if v4_only { addrs.retain(|a| a.is_ipv4()); }
@@ -59,24 +67,33 @@ pub fn visit(host: &str, path: &str, limit: Duration, v4_only: bool) -> Visit {
     let Some(mut sock) = sock else { fail!("建立連線", last.map_or("失敗".to_string(), |e| why(&e))) };
     v.row.tcp = Some(millis(t));
     let _ = sock.set_nodelay(true);
+    let Ok(ctl) = sock.try_clone() else { fail!("建立連線", "失敗") };
+    let mut tls;
+    let mut s: Box<dyn Wire + '_> = if q.tls {
+        let t = Instant::now();
+        let Some(c) = rustls::pki_types::ServerName::try_from(host.to_string()).ok().and_then(|n| rustls::ClientConnection::new(TLS.clone(), n).ok()) else { fail!("加密交握", "失敗") };
+        tls = c;
+        while tls.is_handshaking() {
+            if t0.elapsed() >= limit { fail!("加密交握", "逾時") }
+            let _ = sock.set_read_timeout(Some(left()));
+            let _ = sock.set_write_timeout(Some(left()));
+            if let Err(e) = tls.complete_io(&mut sock) { if e.kind() == ErrorKind::InvalidData { fail!("加密交握", "失敗（憑證或通訊協定有誤）") } fail!("加密交握", why(&e)) }
+        }
+        v.row.tls = Some(millis(t));
+        Box::new(rustls::Stream::new(&mut tls, &mut sock))
+    } else { Box::new(&mut sock) };
     let t = Instant::now();
-    let Some(mut tls) = rustls::pki_types::ServerName::try_from(host.to_string()).ok().and_then(|n| rustls::ClientConnection::new(TLS.clone(), n).ok()) else { fail!("加密交握", "失敗") };
-    while tls.is_handshaking() {
-        if t0.elapsed() >= limit { fail!("加密交握", "逾時") }
-        let _ = sock.set_read_timeout(Some(left()));
-        let _ = sock.set_write_timeout(Some(left()));
-        if let Err(e) = tls.complete_io(&mut sock) { if e.kind() == ErrorKind::InvalidData { fail!("加密交握", "失敗（憑證或通訊協定有誤）") } fail!("加密交握", why(&e)) }
-    }
-    v.row.tls = Some(millis(t));
-    let t = Instant::now();
-    let mut s = rustls::Stream::new(&mut tls, &mut sock);
-    if let Err(e) = write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) NetWatch/2.0\r\nAccept: text/html,*/*\r\nConnection: close\r\n\r\n").and_then(|_| s.flush()) { fail!("等待回應", why(&e)) }
+    let _ = ctl.set_write_timeout(Some(left()));
+    // 內容不需要解讀，與瀏覽器一樣接受壓縮，下載量才接近實際情形
+    let more = if q.body > 0 { "Accept-Encoding: gzip, deflate, br\r\nAccept-Language: zh-TW,zh;q=0.9,en;q=0.8\r\n" } else { "" };
+    let site = if port == if q.tls { 443 } else { 80 } { host.to_string() } else { format!("{host}:{port}") };
+    if let Err(e) = write!(s, "GET {path} HTTP/1.1\r\nHost: {site}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) NetWatch/2.0\r\nAccept: text/html,*/*\r\n{more}Connection: close\r\n\r\n").and_then(|_| s.flush()) { fail!("等待回應", why(&e)) }
     let (mut buf, mut b) = (vec![], [0u8; 4096]);
     let end = loop {
         if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") { break i; }
         if buf.len() > 128 << 10 { fail!("等待回應", "失敗（標頭過長）") }
         if t0.elapsed() >= limit { fail!("等待回應", "逾時") }
-        let _ = s.sock.set_read_timeout(Some(left()));
+        let _ = ctl.set_read_timeout(Some(left()));
         match s.read(&mut b) {
             Ok(0) => fail!("等待回應", "失敗（連線中斷）"),
             Ok(n) => { if buf.is_empty() { v.row.ttfb = Some(millis(t)); } buf.extend(&b[..n]); }
@@ -89,6 +106,25 @@ pub fn visit(host: &str, path: &str, limit: Duration, v4_only: bool) -> Visit {
     v.headers = lines.filter_map(|l| l.split_once(':')).map(|(k, x)| (k.to_lowercase(), x.trim().to_string())).collect();
     v.responded = true;
     v.row.status = Some(status);
+    if q.body > 0 && !(300..400).contains(&status) {
+        let head = |k: &str| v.headers.iter().find(|h| h.0 == k).map(|h| h.1.as_str());
+        let chunked = head("transfer-encoding").is_some_and(|x| x.to_lowercase().contains("chunked"));
+        let size = head("content-length").and_then(|x| x.parse::<u64>().ok()).filter(|_| !chunked);
+        let (t, mut n, mut b) = (Instant::now(), (buf.len() - end - 4) as u64, [0u8; 16384]);
+        let mut tail = buf[end + 4..].to_vec();
+        // 有些伺服器傳完後不會立刻關閉連線，因此依長度或結尾標記判斷
+        while n < q.body && size.is_none_or(|s| n < s) && !(chunked && tail.ends_with(b"0\r\n\r\n")) {
+            if t0.elapsed() >= limit { fail!("下載網頁", "逾時") }
+            let _ = ctl.set_read_timeout(Some(left()));
+            match s.read(&mut b) {
+                Ok(0) => break,
+                Ok(k) => { n += k as u64; tail.extend(&b[..k]); let cut = tail.len().saturating_sub(5); tail.drain(..cut); }
+                Err(e) if e.kind() == ErrorKind::UnexpectedEof && size.is_none() => break,
+                Err(e) => fail!("下載網頁", why(&e)),
+            }
+        }
+        v.body = Some((n, millis(t)));
+    }
     if status >= 500 { v.row.err = Some(format!("伺服器錯誤 {status}")); } else { v.row.total = Some(millis(t0)); }
     v
 }

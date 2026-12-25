@@ -82,9 +82,14 @@
     </section>
   </div>
   <div data-page="lab" hidden>
-    <section class="two even">
+    <div class="seg" id="labtabs"><button data-b="line" aria-pressed="true">線路</button><button data-b="use" aria-pressed="false">網頁與遊戲</button></div>
+    <section class="two even" data-lab="line">
       <div class="panel"><div class="head"><h2>網路體檢</h2><button class="go" id="chkgo">開始檢查</button></div><p class="note">由近到遠檢查路由器、電信商、台灣境內、DNS 與海外，找出慢在哪一段，約需 15 秒。</p><div id="chk" aria-live="polite"></div></div>
       <div class="panel"><div class="head"><h2>網速測試</h2><div class="tools"><select id="spdnode" aria-label="測速節點"></select><button class="go" id="spdgo">開始測速</button></div></div><p class="note" id="spdnote"></p><div id="spd"></div></div>
+    </section>
+    <section class="two even" data-lab="use" hidden>
+      <div class="panel"><h2>網頁開啟診斷</h2><p class="note">輸入覺得慢或打不開的網址，分段量出時間花在哪裡。會從這個裝置直接連到該網站，不帶登入資料。</p><form id="pgform"><input id="pgurl" autocomplete="off" spellcheck="false" maxlength="2000" placeholder="例如 example.com" aria-label="網址"><button class="go" id="pggo">開始診斷</button></form><div id="pg" aria-live="polite"></div></div>
+      <div class="panel"><div class="head"><h2>遊戲連線品質</h2><div class="tools"><select id="gmsel" aria-label="遊戲"></select><button class="go" id="gmgo">開始量測</button></div></div><p class="note" id="gmnote"></p><div id="gm" aria-live="polite"></div></div>
     </section>
   </div>
   <div data-page="events" hidden>

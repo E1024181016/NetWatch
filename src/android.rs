@@ -7,6 +7,7 @@ mod config;
 mod db;
 mod dnspath;
 mod engine;
+mod games;
 mod http;
 #[path = "droid.rs"]
 mod os;
@@ -19,6 +20,7 @@ mod stats;
 mod tables;
 mod traffic;
 mod util;
+mod webpage;
 
 use engine::{Engine, Note};
 use jni::objects::{GlobalRef, JByteArray, JClass, JLongArray, JString};

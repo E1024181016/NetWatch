@@ -554,12 +554,43 @@ async function loadLab() {
   try { lab = await api('/api/lab'); renderLab(); } catch { /* 狀態區會顯示離線 */ }
   if (page() === 'lab' && lab?.running) labTimer = setTimeout(loadLab, 400);
 }
-async function runLab(u) {
+let labTab = localStorage.getItem('labtab') === 'use' ? 'use' : 'line', gameId = localStorage.getItem('game') ?? 'steam';
+function showLab() {
+  for (const b of $('#labtabs').children) b.setAttribute('aria-pressed', b.dataset.b === labTab);
+  for (const s of document.querySelectorAll('[data-lab]')) s.hidden = s.dataset.lab !== labTab;
+}
+$('#labtabs').addEventListener('click', e => { const b = e.target.closest('[data-b]'); if (!b) return; localStorage.setItem('labtab', labTab = b.dataset.b); showLab(); });
+showLab();
+const OUT = { checkup: '#chk', speed: '#spd', webpage: '#pg', game: '#gm' };
+async function runLab(u, q = '') {
   if (u === 'speed' && lab?.metered && !confirm(`目前使用行動數據，測速最多會用掉約 ${quota(nodeNow())} MB。要繼續嗎？`)) return;
-  try { lab = await api('/api/' + u + (u === 'speed' ? `?node=${nodeNow()?.id ?? 'auto'}` : ''), { method: 'POST' }); } catch (x) { return void ($(u === 'speed' ? '#spd' : '#chk').innerHTML = `<p class="err">${esc(x.message)}</p>`); }
+  try { lab = await api('/api/' + u + (u === 'speed' ? `?node=${nodeNow()?.id ?? 'auto'}` : q), { method: 'POST' }); } catch (x) { return void ($(OUT[u]).innerHTML = `<p class="err">${esc(x.message)}</p>`); }
   renderLab(); loadLab();
 }
+const verdictBox = r => `<div class="res" data-lv="${r.level}">${icon(r.level)}<div><strong>${esc(r.title)}</strong><p>${esc(r.detail)}</p></div></div>`;
+const span = v => v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} 秒`;
+/** 依開啟順序列出各階段，長條為所占時間 */
+function pageRows(p) {
+  const g = p.stages, all = [['redirect', '轉址', '被轉到其他網址'], ['dns', 'DNS 查詢', '把網址換成位址'], ['tcp', '建立連線', '與主機來回一趟'], ['tls', '加密交握', '確認憑證並加密'], ['ttfb', '等待回應', '一趟來回加上網站處理'], ['body', '下載網頁', `${p.capped ? '只量前 ' : ''}${p.bytes < 1e6 ? `${Math.max(1, Math.round(p.bytes / 1000))} KB` : `${(p.bytes / 1e6).toFixed(1)} MB`}`]].filter(x => (x[0] !== 'redirect' || p.chain.length) && (x[0] !== 'tls' || p.tls));
+  const top = Math.max(...all.map(x => g[x[0]]));
+  return `<table class="wf"><tbody>${all.map(([k, n, d]) => `<tr class="${g[k] === top && p.result.level !== 'good' ? 'top' : ''}"><td>${n}<br><span class="muted">${d}</span></td><td><i style="width:${(g[k] / Math.max(top, 1) * 100).toFixed(1)}%"></i></td><td class="num">${span(g[k])}</td></tr>`).join('')}</tbody></table>`;
+}
+function renderUse() {
+  const p = lab.page, g = lab.game, sel = $('#gmsel'), now = lab.games.find(x => x.id === gameId) ?? lab.games[0];
+  $('#pggo').disabled = $('#gmgo').disabled = sel.disabled = lab.running;
+  $('#pggo').textContent = p?.running ? '診斷中' : '開始診斷'; $('#gmgo').textContent = g?.running ? '量測中' : '開始量測';
+  if (!sel.options.length) sel.innerHTML = lab.games.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  sel.value = now.id;
+  $('#gmnote').textContent = `${now.note}每個地區送出 30 個小封包，約需 10 秒。英雄聯盟、特戰英豪的伺服器不回應量測，因此沒有列出。`;
+  $('#pg').innerHTML = !p ? '' : p.error ? `<p class="err">${esc(p.error)}</p>` : p.running ? `<p>${esc(p.url)}</p><p class="step">${esc(p.step)}…</p>` : `${verdictBox(p.result)}${p.stages ? pageRows(p) : ''}<p>${p.chain.length ? `${[...p.chain, p.final].map(esc).join(' → ')}` : esc(p.final)}${p.ip ? `<br><span class="muted">主機 ${esc(p.ip)}${p.org ? `（${esc(p.org)}）` : ''}${p.status ? `，HTTP ${p.status}` : ''}</span>` : ''}</p><p class="note">${when(p.at)}${p.net ? `，${esc(p.net)}` : ''}。${p.stages ? `${p.runs > 1 ? `同一頁量 ${p.runs} 次取中位數。` : ''}只計算網頁本身，不含圖片、影片和程式，瀏覽器實際開啟會更久。` : ''}${p.url.includes('/') || p.stages ? '網址中「?」後面的內容不會顯示或儲存。' : ''}</p>`;
+  const old = g && !g.running && g.game !== now.id;
+  $('#gm').innerHTML = !g || old ? '' : g.running ? '<p class="step">正在量測各地區…</p>' : g.error ? `<p class="err">${esc(g.error)}</p>` : `${verdictBox(g.result)}<table><thead><tr><th>地區</th><th class="num">延遲</th><th class="num" title="相鄰兩次延遲的平均差距，越小越穩定">抖動</th><th class="num">丟包</th></tr></thead><tbody>${g.rows.map(r => `<tr><td><div class="wl">${icon(r.level)}<span>${esc(r.name)}<br><span class="muted">${esc(r.label)}</span></span></div></td><td class="num">${r.ms == null ? '—' : ms(r.ms)}</td><td class="num">${r.jitter == null ? '—' : `${r.jitter.toFixed(1)} ms`}</td><td class="num">${r.ms == null ? '—' : `${Math.round(r.loss * 100)}%`}</td></tr>`).join('')}</tbody></table><p class="note">${when(g.at)}${g.net ? `，${esc(g.net)}` : ''}。延遲為中位數；適合程度依一般連線遊戲的經驗訂定，實際體驗還會受伺服器負載影響。</p>`;
+}
+$('#pgform').addEventListener('submit', e => { e.preventDefault(); const v = $('#pgurl').value.trim(); if (v && !lab?.running) runLab('webpage', `?url=${encodeURIComponent(v)}`); });
+$('#gmsel').addEventListener('change', e => { localStorage.setItem('game', gameId = e.target.value); renderUse(); });
+$('#gmgo').addEventListener('click', () => runLab('game', `?id=${$('#gmsel').value}`));
 function renderLab() {
+  renderUse();
   const c = lab.check, s = lab.speed;
   $('#chkgo').disabled = $('#spdgo').disabled = lab.running; $('#chkgo').textContent = c?.running ? '檢查中' : c ? '重新檢查' : '開始檢查';
   $('#spdgo').textContent = s?.running ? '測試中' : s ? '重新測試' : '開始測速';

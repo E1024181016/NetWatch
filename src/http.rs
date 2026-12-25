@@ -16,6 +16,7 @@ const JSON: &str = "application/json; charset=utf-8";
 fn json_out(code: u16, v: &Value) -> Reply { Reply { code, mime: JSON, cache: "no-store", body: v.to_string().into_bytes().into() } }
 pub fn err(code: u16, e: &str) -> Reply { json_out(code, &json!({ "error": e })) }
 
+const BUSY: &str = "目前無法開始：另一項檢測還在進行，或沒有網路";
 static CHECKING: AtomicI32 = AtomicI32::new(0);
 static TRACING: AtomicBool = AtomicBool::new(false);
 struct Done<F: Fn()>(F);
@@ -41,7 +42,9 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
         (false, "/api/stats") => json_out(200, &e.stats(q("days").and_then(|d| d.parse().ok()).unwrap_or(7))),
         (false, "/api/lab") => json_out(200, &e.lab_view()),
         (false, "/api/country") => e.country(&q("id").unwrap_or_default()).map_or_else(|x| err(502, &x), |v| json_out(200, &v)),
-        (true, p @ ("/api/checkup" | "/api/speed")) => if match (p, crate::speed::node(&q("node").unwrap_or("auto".into()))) { ("/api/checkup", _) => e.start_check(), (_, Some(n)) => e.start_speed(n), _ => return err(400, "沒有這個測速點") } { json_out(200, &e.lab_view()) } else { err(409, "目前無法開始：另一項檢測還在進行，或沒有網路") },
+        (true, p @ ("/api/checkup" | "/api/speed")) => if match (p, crate::speed::node(&q("node").unwrap_or("auto".into()))) { ("/api/checkup", _) => e.start_check(), (_, Some(n)) => e.start_speed(n), _ => return err(400, "沒有這個測速點") } { json_out(200, &e.lab_view()) } else { err(409, BUSY) },
+        (true, "/api/webpage") => match crate::webpage::parse(&q("url").unwrap_or_default()) { Err(x) => err(400, x), Ok((u, bare)) => if e.start_page(u, bare) { json_out(200, &e.lab_view()) } else { err(409, BUSY) } },
+        (true, "/api/game") => match crate::games::game(&q("id").unwrap_or_default()) { None => err(400, "沒有這個遊戲"), Some(g) => if e.start_game(g) { json_out(200, &e.lab_view()) } else { err(409, BUSY) } },
         (true, "/api/lab/stop") => { e.stop_lab(); json_out(200, &json!({})) }
         (true, "/api/trace") => {
             if TRACING.swap(true, Ordering::SeqCst) { return err(429, "已有路由追蹤進行中，請稍候"); }
