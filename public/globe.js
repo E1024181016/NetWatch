@@ -62,9 +62,9 @@ export class Globe {
     const rank = { plan: 0, dom: 1, ok: 2, partial: 3, cut: 4 };
     this.order = [...this.mine].sort((a, b) => (rank[this.status[a.id]] ?? 2) - (rank[this.status[b.id]] ?? 2));
   }
-  /** 突顯哪些海纜與登陸站：{ids, landings, places, all}，all 為全球海纜；null 為台灣；places 為其他國家畫面上的國名標籤 */
+  /** 突顯哪些海纜與登陸站：{ids, landings, places, all}，all 為全球海纜，mix 為台灣（同時保留延遲與障礙標籤）；null 為台灣；places 為其他國家畫面上的國名標籤 */
   choose(set) {
-    const { ids, landings, places } = set ?? this.home; this.all = !!set?.all;
+    const { ids, landings, places } = set ?? this.home; this.all = !!set?.all; this.mix = !!set?.mix;
     this.landings = landings.map(l => ({ ...l, v: vec(l.at) })); this.setPlaces(places);
     this.mine = this.cables.filter(c => ids.has(c.id)); this.others = this.cables.filter(c => !ids.has(c.id));
     this.flow = this.mine.flatMap(c => c.v.map(({ line }) => {
@@ -150,7 +150,7 @@ export class Globe {
     };
     g.lineCap = 'round';
     if (!this.route && !this.bare) {
-      if (this.places) for (const l of this.landings) if (l.own && (!this.ends || this.ends.has(l.id))) beam(l.v, C.glow, .05);
+      if (this.places && !this.mix) for (const l of this.landings) if (l.own && (!this.ends || this.ends.has(l.id))) beam(l.v, C.glow, .05);
       for (const { n } of this.shown ?? []) beam(n.v, LEVEL[n.state], .13);
       for (const { f } of this.spots ?? []) beam(f.v, f.kind === 'cut' ? C.cut : C.partial, still ? .16 : .16 + .03 * Math.sin(t / 400));
       for (const { n, p } of this.shown ?? []) { const r = still ? 0 : t / 900; g.globalAlpha = .9; g.strokeStyle = LEVEL[n.state]; g.lineWidth = 1.5; g.beginPath(); for (const o of [0, 2.1, 4.2]) { g.moveTo(p[0] + 9 * Math.cos(r + o), p[1] + 9 * Math.sin(r + o)); g.arc(p[0], p[1], 9, r + o, r + o + 1.2); } g.stroke(); }
@@ -358,18 +358,23 @@ export class Globe {
     if (this.bare) { this.spots = []; this.shown = []; return; }
     this.spots = this.faults.map(f => ({ f, p: this.pr(f.v) })).filter(s => on(s.p));
     for (const s of this.spots) boxes.push([s.p[0] - 9, s.p[1] - 9, s.p[0] + 9, s.p[1] + 9]);
+    const tagFaults = () => {
+      const groups = [];
+      for (const s of this.spots) { const q = groups.find(q => Math.hypot(q.p[0] - s.p[0], q.p[1] - s.p[1]) < 34); q ? q.n.add(s.f.code ?? s.f.name) : groups.push({ p: s.p, n: new Set([s.f.code ?? s.f.name]) }); }
+      for (const q of groups) put(q.p[0], q.p[1], [...q.n].join('、'), C.ink, 14);
+    };
+    const tagNodes = () => { for (const s of this.shown) { const k = this.mix && this.places.find(p => p.node === s.n.id)?.count; put(s.p[0], s.p[1], `${s.n.name} ${s.n.rtt == null ? '無回應' : Math.round(s.n.rtt) + ' ms'}${k ? `・${k} 條` : ''}`, C.ink, 11, s.n.name); } };
+    this.shown = (!this.places || this.mix) && this.z < 3 ? this.nodes.map(n => ({ n, p: this.pr(n.v) })).filter(s => on(s.p)) : [];
+    for (const s of this.shown) boxes.push([s.p[0] - 6, s.p[1] - 6, s.p[0] + 6, s.p[1] + 6]);
+    if (this.mix) { tagFaults(); tagNodes(); }
     if (this.places) { // 國名優先，再由剩下的空間標登陸站
-      this.shown = []; const font = g.font;
-      for (const s of this.places.map(s => ({ s, p: this.pr(s.v) })).filter(x => on(x.p))) if (!this.ends || s.s.own || this.landings.some(l => l.in === s.s.id && this.ends.has(l.id))) { g.font = s.s.own ? '700 17px Bahnschrift, "Microsoft JhengHei UI", sans-serif' : font; this.widths.delete(s.s.text); put(s.p[0], s.p[1], s.s.text, s.s.own ? '#fff' : '#ffd9a0', 7, 'c:' + s.s.id); }
-      g.font = '12px Bahnschrift, "Microsoft JhengHei UI", sans-serif'; let left = this.ends ? 40 : Math.round(8 + 14 * this.z);
+      const font = g.font, tagged = new Set(this.mix ? this.shown.map(s => s.n.id) : []);
+      for (const s of this.places.map(s => ({ s, p: this.pr(s.v) })).filter(x => on(x.p) && !tagged.has(x.s.node))) if (!this.ends || s.s.own || this.landings.some(l => l.in === s.s.id && this.ends.has(l.id))) { g.font = s.s.own ? '700 17px Bahnschrift, "Microsoft JhengHei UI", sans-serif' : font; this.widths.delete(s.s.text); put(s.p[0], s.p[1], s.s.text, s.s.own ? '#fff' : '#ffd9a0', 7, 'c:' + s.s.id); }
+      g.font = '12px Bahnschrift, "Microsoft JhengHei UI", sans-serif'; let left = this.mix && this.z <= 3 && !this.ends ? 0 : this.ends ? 40 : Math.round(8 + 14 * this.z);
       for (const l of this.landings) { if (left <= 0) break; if (this.ends ? !this.ends.has(l.id) : !l.own) continue; const p = this.pr(l.v); if (!on(p) || p[2] < .25) continue; const n = boxes.length; put(p[0], p[1], l.short, 'rgba(207,235,247,.85)', 7, 'l:' + l.id); if (boxes.length > n) left--; }
       g.font = font;
-    } else this.shown = this.z < 3 ? this.nodes.map(n => ({ n, p: this.pr(n.v) })).filter(s => on(s.p)) : [];
-    for (const s of this.shown) boxes.push([s.p[0] - 6, s.p[1] - 6, s.p[0] + 6, s.p[1] + 6]);
-    const groups = [];
-    for (const s of this.spots) { const q = groups.find(q => Math.hypot(q.p[0] - s.p[0], q.p[1] - s.p[1]) < 34); q ? q.n.add(s.f.code ?? s.f.name) : groups.push({ p: s.p, n: new Set([s.f.code ?? s.f.name]) }); }
-    for (const q of groups) put(q.p[0], q.p[1], [...q.n].join('、'), C.ink, 14);
-    for (const s of this.shown) put(s.p[0], s.p[1], `${s.n.name} ${s.n.rtt == null ? '無回應' : Math.round(s.n.rtt) + ' ms'}`, C.ink, 11, s.n.name);
+    }
+    if (!this.mix) { tagFaults(); tagNodes(); }
   }
   /** 慣性滑動與平滑縮放，依實際經過時間計算，幀率高低手感一致 */
   glide(dt) {
@@ -425,7 +430,7 @@ export class Globe {
       if (tail) { g.strokeStyle = '#d6fffb'; tail.forEach((p, j) => { g.globalAlpha = .85 - j * .3; g.lineWidth = 2.8 - j * .7; g.stroke(p); }); }
       g.fillStyle = '#d8f3ff'; g.globalAlpha = .28; g.fill(halo); g.globalAlpha = 1; g.fill(core);
     }
-    if (this.places && !still && !this.bare && !this.route) { // 自家登陸站輪流發出波紋
+    if (this.places && !(this.mix && this.z <= 3) && !still && !this.bare && !this.route) { // 自家登陸站輪流發出波紋
       g.strokeStyle = C.glow; g.lineWidth = 1.2;
       this.landings.forEach((l, i) => { if (!l.own || !l.p || l.p[2] <= 0 || this.ends && !this.ends.has(l.id)) return; const k = (t / 3200 + i * .37) % 1; g.globalAlpha = (1 - k) * .6; g.beginPath(); g.arc(l.p[0], l.p[1], 3 + k * 13, 0, 7); g.stroke(); }); g.globalAlpha = 1;
     }

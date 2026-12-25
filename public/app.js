@@ -68,7 +68,11 @@ const localDay = () => new Date().toLocaleDateString('sv');
 // ---------- 選擇國家 ----------
 const HOME = 'taiwan';
 let areas = [], nation = localStorage.getItem('nation') ?? HOME, nat = null, natErr = null, natReq = 0;
+let homeNat = null; // 台灣的條數、直達國家與登陸站，格式與其他國家相同；取得前先用地圖內建的資料
 const abroadNow = () => nation !== HOME;
+const cur = () => !['faults', 'specs'].includes(side) ? null : abroadNow() ? nat : homeNat;
+function loadHome(wait = 20e3) { api(`/api/country?id=${HOME}`).then(r => { homeNat = r; if (globe && state) { applyNation(false); drawRoute(false); } }, () => setTimeout(loadHome, wait, Math.min(wait * 2, 600e3))); }
+loadHome();
 const nationName = id => areas.flatMap(a => a[1]).find(c => c[0] === id)?.[1] ?? id;
 const nationCable = id => abroadNow() ? nat?.cables.find(c => c.id === id) : null;
 function fillNation() {
@@ -98,30 +102,32 @@ function applyNation(fly) {
   $('#okword').textContent = all ? '沒有通報或沒有資料（顏色只用來區分）' : on ? '沒有通報或沒有資料' : '無通報障礙';
   $('#views [data-v=tw]').textContent = on ? '國家周邊' : '台灣周邊';
   if (!globe) return;
-  const key = all ? 'world' : !on ? 'home' : nat ? nation : 'wait';
-  if (globe.shown0 !== key) { if (globe.shown0 === 'world') { pickedCable = null; globe.focusCable(null); if (side === 'specs') renderSpecs(); } globe.shown0 = key; globe.choose(all ? { all, ids: new Set(map.cables.map(c => c.id)), landings: map.landings } : !on ? null : { ids: new Set(nat?.cables.map(c => c.id)), landings: (nat?.landings ?? []).map(l => ({ ...l, short: l.name.split(',')[0] })), places: natPlaces() }); painted = null; paintCables(); }
-  natBar(on, all);
+  const key = all ? 'world' : cur() ? nation : on ? 'wait' : 'home';
+  if (globe.shown0 !== key) { if (globe.shown0 === 'world') { pickedCable = null; globe.focusCable(null); if (side === 'specs') renderSpecs(); } globe.shown0 = key; globe.choose(all ? { all, ids: new Set(map.cables.map(c => c.id)), landings: map.landings } : key === 'home' ? null : { mix: !on, ids: new Set(cur()?.cables.map(c => c.id)), landings: (cur()?.landings ?? []).map(l => ({ ...l, short: l.name.split(',')[0] })), places: natPlaces() }); painted = null; paintCables(); }
+  natBar(all);
   if (fly) flyNation(on);
 }
 /** 國名標在各國登陸站的中間；同一國在這批海纜中的數量一併標出 */
+const NODE_OF = { japan: 'jp', 'south-korea': 'kr', singapore: 'sg', 'united-states': 'us', australia: 'au' }; // 與延遲標籤同一處的國家，條數併入該標籤
 function natPlaces() {
-  if (!nat) return [];
+  const nat = cur(); if (!nat) return [];
   const mid = id => { const v = nat.landings.filter(l => l.in === id).map(l => l.at.map(x => x * Math.PI / 180)).map(([o, a]) => [Math.cos(a) * Math.cos(o), Math.cos(a) * Math.sin(o), Math.sin(a)]), s = v.reduce((p, q) => p.map((x, i) => x + q[i]), [0, 0, 0]), m = Math.hypot(...s); return v.length && m ? [Math.atan2(s[1], s[0]), Math.asin(s[2] / m)].map(x => x * 180 / Math.PI) : null; };
   const near = id => { const c = mid(id); return c && nat.landings.filter(l => l.in === id).map(l => l.at).sort((a, b) => Math.hypot(a[0] - c[0], a[1] - c[1]) - Math.hypot(b[0] - c[0], b[1] - c[1]))[0]; };
   const n = new Map(); for (const c of nat.cables) if (!c.planned) for (const k of c.to) n.set(k, (n.get(k) ?? 0) + 1);
-  return [{ id: nation, own: true, text: nationName(nation), at: near(nation) }, ...[...n].sort((a, b) => b[1] - a[1]).map(([id, k]) => ({ id, text: nationName(id) + (counts ? ` ${k} 條` : ''), at: near(id) }))].filter(p => p.at);
+  return [{ id: nation, own: true, text: nationName(nation), at: near(nation) }, ...[...n].sort((a, b) => b[1] - a[1]).map(([id, k]) => ({ id, text: nationName(id) + (counts ? ` ${k} 條` : ''), at: near(id), node: NODE_OF[id], count: counts ? k : 0 }))].filter(p => p.at);
 }
 let counts = localStorage.getItem('counts') !== 'off';
 const showCounts = () => $('#counts').setAttribute('aria-pressed', counts);
 showCounts();
-$('#counts').addEventListener('click', () => { counts = !counts; localStorage.setItem('counts', counts ? 'on' : 'off'); showCounts(); if (globe && state) { if (nat && globe.shown0 === nation) globe.setPlaces(natPlaces()); applyNation(false); } });
+$('#counts').addEventListener('click', () => { counts = !counts; localStorage.setItem('counts', counts ? 'on' : 'off'); showCounts(); if (globe && state) { if (cur() && globe.shown0 === nation) globe.setPlaces(natPlaces()); applyNation(false); } });
 $('#reset').addEventListener('click', () => { if (!globe || !state) return; setNation(HOME); drawRoute(false); press($('#views'), $('#views [data-v=tw]')); globe.fly('tw'); });
-function natBar(on, all) {
+function natBar(all) {
+  const nat = cur();
   if (all) {
     const c = map.cables.find(c => c.id === pickedCable), b = $('#natbar'); b.hidden = !c && !counts; $('#domword').hidden = true;
     b.innerHTML = c ? `<span><b>${esc(c.name)}</b>再點一次或點空白處，恢復全部</span>` : `<span><b>${map.cables.length}</b>條海纜，點選可單獨顯示</span>`; return;
   }
-  $('#domword').hidden = !on; const b = $('#natbar'); b.hidden = !on || !nat || !counts; if (b.hidden) return;
+  $('#domword').hidden = !nat; const b = $('#natbar'); b.hidden = !nat || !counts; if (b.hidden) return;
   const live = nat.cables.filter(c => !c.planned), far = new Set(live.flatMap(c => c.to)), cell = (v, k) => v ? `<span><b>${v}</b>${k}</span>` : '';
   b.innerHTML = cell(live.filter(c => c.to.length).length, '條國際海纜') + cell(live.filter(c => !c.to.length).length, '條國內海纜') + cell(far.size, '個直達國家') + cell(nat.landings.filter(l => l.own).length, '個登陸站');
 }
@@ -189,7 +195,7 @@ function renderSpecs() {
   box.innerHTML = `<h2>${now.length} 條國際海纜連到${esc(nationName(nation))}</h2><p class="note">設計容量是整個系統最多能傳的量，不是現在的流量；${on ? '只整理了部分連到台灣的海纜，查不到的不列。' : '各海纜的即時流量業者沒有公開。'}點選可在地球上單獨顯示。</p>${now.map(row).join('')}${dom.length ? `<p class="sub">國內海纜</p>${dom.map(row).join('')}` : ''}${plan.length ? `<p class="sub">規劃中</p>${plan.map(row).join('')}` : ''}`;
   box.scrollTop = top; if (focus) box.querySelector(`[data-cable="${focus}"]`)?.focus({ preventScroll: true });
 }
-$('#specs').addEventListener('click', e => { const b = e.target.closest('[data-cable]'); if (!b) return; pickedCable = pickedCable === b.dataset.cable ? null : b.dataset.cable; renderSpecs(); if (worldOn()) natBar(false, true); drawRoute(false); });
+$('#specs').addEventListener('click', e => { const b = e.target.closest('[data-cable]'); if (!b) return; pickedCable = pickedCable === b.dataset.cable ? null : b.dataset.cable; renderSpecs(); if (worldOn()) natBar(true); drawRoute(false); });
 
 // ---------- 分頁 ----------
 const PAGES = ['overview', 'services', 'latency', 'dns', 'stats', 'lab', 'events', 'settings'];
@@ -282,7 +288,7 @@ function follow(pts) {
 function drawRoute(fly) {
   if (!globe) return;
   const cuts = (state.faults?.faults ?? []).filter(f => f.kind === 'cut' && f.mapId).map(f => f.mapId).sort(); if (cuts.join() !== cutKey) { cutKey = cuts.join(); cutNow = new Set(cuts); }
-  globe.focusCable(side === 'specs' || worldOn() ? pickedCable : null, nationCable(pickedCable)?.points);
+  globe.focusCable(side === 'specs' || worldOn() ? pickedCable : null, (abroadNow() ? nationCable(pickedCable) : cur()?.cables.find(c => c.id === pickedCable))?.points);
   globe.showCables(!bare(side)); globe.setMarks(side === 'outages' ? outageMarks() : null);
   if (side === 'live') return drawLive(fly);
   if (side === 'svcpath') return drawSvc(fly);
@@ -996,7 +1002,7 @@ async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
-    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) pickOutage(h.mark); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(false, true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false);
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) pickOutage(h.mark); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false);
     // 路網約需 0.2 秒建立，等畫面先出來
     setTimeout(() => { try { net = network(m.cables, land); drawRoute(false); } catch { /* 沒有路網時仍以弧線表示 */ } }, 600);
   } catch { setTimeout(loadMap, 5000); }
@@ -1004,7 +1010,7 @@ async function loadMap() {
 const cableFaults = id => (state?.faults?.faults ?? []).filter(f => f.mapId === id);
 function paintCables() {
   if (!globe || !state) return;
-  const all = globe.shown0 === 'world', own = all ? map.cables : abroadNow() && ['faults', 'specs'].includes(side) ? nat?.cables ?? [] : map.cables.filter(c => c.tw), ids = new Set(own.map(c => c.id));
+  const all = globe.shown0 === 'world', own = all ? map.cables : cur()?.cables ?? (abroadNow() && ['faults', 'specs'].includes(side) ? [] : map.cables.filter(c => c.tw)), ids = new Set(own.map(c => c.id));
   const status = Object.fromEntries(own.map(c => { const f = cableFaults(c.id); return [c.id, c.planned ? 'plan' : f.some(x => x.kind === 'cut') ? 'cut' : f.length ? 'partial' : all ? tint(c.id) : c.to && !c.to.length ? 'dom' : 'ok']; }));
   const best = r => { const xs = r.targets.map(t => t.rtt).filter(x => x != null); return xs.length ? Math.min(...xs) : null; };
   const data = { status, faults: (state.faults?.faults ?? []).filter(f => !abroadNow() || !globe.shown0 || globe.shown0 === 'home' || ids.has(f.mapId)), nodes: state.regions.filter(r => NODE_AT[r.id]).map(r => ({ id: r.id, name: r.name, state: r.state, rtt: best(r), at: NODE_AT[r.id] })) };
