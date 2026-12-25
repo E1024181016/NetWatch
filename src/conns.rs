@@ -1,6 +1,7 @@
 //! 這台電腦上各程式目前的對外連線；只讀取系統的連線表，不看內容，也不需要系統管理員權限
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use crate::udp::Flow;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::NetworkManagement::IpHelper::*;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
@@ -8,9 +9,15 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Conn { pub pid: u32, pub ip: IpAddr, pub port: u16, pub open: bool }
+pub fn public(ip: &IpAddr) -> bool {
+    match ip { IpAddr::V4(a) => crate::routes::is_public(&a.to_string()), IpAddr::V6(a) => a.segments()[0] & 0xe000 == 0x2000 }
+}
 /// 同一個程式連到同一位址與連接埠的連線合併計算；open 為已連上的數量
 #[derive(Clone, Debug, PartialEq)]
-pub struct Peer { pub ip: IpAddr, pub port: u16, pub n: usize, pub open: usize }
+pub struct Peer { pub ip: IpAddr, pub port: u16, pub n: usize, pub open: usize, pub udp: Option<Load> }
+/// UDP 的累計與每秒資料量（位元組）
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Load { pub total: u64, pub rate: u64 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program { pub name: String, pub pids: usize, pub peers: Vec<Peer> }
 
@@ -62,23 +69,27 @@ pub fn names() -> HashMap<u32, String> {
     }
     m
 }
-/// 依程式名稱合併，略過只在這台電腦內的連線；連線多的在前
-pub fn group(list: &[Conn], names: &HashMap<u32, String>) -> Vec<Program> {
-    let mut m: BTreeMap<String, (Vec<u32>, BTreeMap<(IpAddr, u16), (usize, usize)>)> = BTreeMap::new();
-    for c in list.iter().filter(|c| !c.ip.is_loopback() && !c.ip.is_unspecified()) {
+type Peers = BTreeMap<(bool, IpAddr, u16), (usize, usize, Load)>;
+/// 依程式名稱合併，略過只在這台電腦內的連線。UDP 對外資料量大的在前（遊戲、通話），其次是連線多的
+pub fn group(list: &[Conn], flows: &[Flow], names: &HashMap<u32, String>) -> Vec<Program> {
+    let mut m: BTreeMap<String, (Vec<u32>, Peers)> = BTreeMap::new();
+    let all = list.iter().map(|c| (*c, None)).chain(flows.iter().map(|f| (Conn { pid: f.pid, ip: f.ip, port: f.port, open: true }, Some(Load { total: f.total, rate: f.rate }))));
+    for (c, load) in all.filter(|(c, _)| !c.ip.is_loopback() && !c.ip.is_unspecified()) {
         let name = names.get(&c.pid).cloned().unwrap_or_else(|| format!("程序 {}", c.pid));
         let (pids, peers) = m.entry(name).or_default();
         if !pids.contains(&c.pid) { pids.push(c.pid); }
-        let p = peers.entry((c.ip, c.port)).or_default();
+        let p = peers.entry((load.is_some(), c.ip, c.port)).or_default();
         p.0 += 1;
         p.1 += c.open as usize;
+        if let Some(l) = load { p.2.total += l.total; p.2.rate += l.rate; }
     }
     let mut v: Vec<Program> = m.into_iter().map(|(name, (pids, peers))| {
-        let mut peers: Vec<Peer> = peers.into_iter().map(|((ip, port), (n, open))| Peer { ip, port, n, open }).collect();
-        peers.sort_by_key(|p| std::cmp::Reverse(p.n));
+        let mut peers: Vec<Peer> = peers.into_iter().map(|((udp, ip, port), (n, open, load))| Peer { ip, port, n, open, udp: udp.then_some(load) }).collect();
+        peers.sort_by_key(|p| std::cmp::Reverse((p.udp.map(|l| l.total), p.n)));
         Program { name, pids: pids.len(), peers }
     }).collect();
-    v.sort_by_key(|p| std::cmp::Reverse(p.peers.len()));
+    let load = |p: &Program| p.peers.iter().filter(|x| public(&x.ip)).filter_map(|x| x.udp).map(|l| l.total).sum::<u64>();
+    v.sort_by_key(|p| std::cmp::Reverse((load(p), p.peers.len())));
     v
 }
 
@@ -89,9 +100,14 @@ mod tests {
     fn grouping() {
         let c = |pid, ip: &str, port, open| Conn { pid, ip: ip.parse().unwrap(), port, open };
         let names = HashMap::from([(1, "a.exe".to_string()), (2, "a.exe".to_string()), (3, "b.exe".to_string())]);
-        let v = group(&[c(3, "8.8.8.8", 443, true), c(1, "1.1.1.1", 443, true), c(2, "1.1.1.1", 443, false), c(2, "9.9.9.9", 80, true), c(1, "127.0.0.1", 9, true), c(3, "::1", 9, true), c(9, "2606::1", 443, true)], &names);
+        let v = group(&[c(3, "8.8.8.8", 443, true), c(1, "1.1.1.1", 443, true), c(2, "1.1.1.1", 443, false), c(2, "9.9.9.9", 80, true), c(1, "127.0.0.1", 9, true), c(3, "::1", 9, true), c(9, "2606::1", 443, true)], &[], &names);
         assert_eq!(v.iter().map(|p| (p.name.as_str(), p.pids, p.peers.len())).collect::<Vec<_>>(), [("a.exe", 2, 2), ("b.exe", 1, 1), ("程序 9", 1, 1)]);
         assert_eq!((v[0].peers[0].n, v[0].peers[0].open), (2, 1));
+        // 遊戲只有一條 UDP 也排在最前面；區域網路的資料量不影響程式順序
+        let f = |pid, ip: &str, total| Flow { pid, ip: ip.parse().unwrap(), port: 443, total, rate: 5 };
+        let v = group(&[c(1, "1.1.1.1", 443, true), c(1, "9.9.9.9", 80, true), c(3, "8.8.8.8", 443, true)], &[f(3, "8.8.8.8", 70), f(1, "192.168.1.9", 9000)], &names);
+        assert_eq!((v[0].name.as_str(), v[0].peers.len()), ("b.exe", 2));
+        assert_eq!((v[0].peers[0].udp, v[0].peers[1].udp), (Some(Load { total: 70, rate: 5 }), None));
     }
     #[test]
     fn finds_own_connection() {

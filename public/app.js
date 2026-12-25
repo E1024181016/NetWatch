@@ -740,19 +740,29 @@ const appsOn = () => page() === 'lab' && labTab === 'apps';
 async function loadApps() {
   clearTimeout(appTimer); if (!appsOn()) return;
   if (!document.hidden) try { apps = await api('/api/programs'); renderApps(); } catch (x) { $('#appsum').textContent = x.message; }
-  clearTimeout(appTimer); if (appsOn()) appTimer = setTimeout(loadApps, apps?.programs.some(p => p.items.some(i => i.wait)) ? 1000 : 3000);
+  clearTimeout(appTimer); if (appsOn()) appTimer = setTimeout(loadApps, apps?.programs.some(p => p.items.some(i => i.wait)) || apps?.udp?.state === 'asking' ? 1000 : 3000);
 }
 function renderApps() {
   if (!apps) return;
   const q = $('#appq').value.trim().toLowerCase(), lan = $('#applan').checked, has = (...xs) => xs.some(x => x?.toLowerCase().includes(q));
   const xs = apps.programs.map(p => ({ ...p, items: p.items.filter(i => (lan || !i.lan) && (!q || has(p.name, i.ip, i.org, i.host, i.place))) })).filter(p => p.items.length);
-  $('#appsum').textContent = `${xs.length} 個程式，連到 ${new Set(xs.flatMap(p => p.items.map(i => i.ip))).size} 個位址`;
-  const row = i => `<li><span>${i.trace ? `<button class="lnk" data-ip="${esc(i.ip)}" title="在地球上追蹤路徑">${esc(i.ip)}</button>` : `<span title="路徑追蹤只支援 IPv4">${esc(i.ip)}</span>`}<span class="muted">:${i.port}</span></span><span class="who">${i.lan ? '<span class="muted">區域網路</span>' : i.wait ? '<span class="muted">查詢業者中</span>' : `${i.icon ? logo({ icon: i.icon, name: i.org }) : ''}<span>${esc(i.org ?? '業者不明')}${i.place ? `<span class="muted">　${esc(i.place)}</span>` : ''}${i.host ? `<br><span class="muted host">${esc(i.host)}</span>` : ''}</span>`}</span><span class="muted num">${i.open ? `${i.open} 條` : '連線中'}</span></li>`;
+  const by = $('#appsort').value, sum = (p, f) => p.items.reduce((a, i) => a + f(i), 0), conns = i => i.udp == null ? i.n : 0;
+  if (by === 'name') xs.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { sensitivity: 'base' }));
+  if (by === 'conn') { xs.sort((a, b) => sum(b, conns) - sum(a, conns)); xs.forEach(p => p.items.sort((a, b) => conns(b) - conns(a))); }
+  if (by === 'udp') { const rate = i => i.lan ? 0 : i.udp ?? 0; xs.sort((a, b) => sum(b, rate) - sum(a, rate)); xs.forEach(p => p.items.sort((a, b) => (b.udp ?? -1) - (a.udp ?? -1))); }
+  const u = apps.udp ?? {}, b = $('#udpgo'), err = u.error ? `UDP：${u.error}　` : '';
+  b.disabled = u.state === 'asking'; b.textContent = { asking: '等待權限確認…', on: '停止顯示 UDP' }[u.state] ?? '顯示遊戲連線（UDP）';
+  $('#appsum').textContent = err + (u.state === 'on' && !apps.programs.some(p => p.items.some(i => i.udp != null)) ? '正在等待 UDP 資料。' : '') + `${xs.length} 個程式，連到 ${new Set(xs.flatMap(p => p.items.map(i => i.ip))).size} 個位址`;
+  const row = i => `<li><span>${i.trace ? `<button class="lnk" data-ip="${esc(i.ip)}" title="在地球上追蹤路徑">${esc(i.ip)}</button>` : `<span title="路徑追蹤只支援 IPv4">${esc(i.ip)}</span>`}<span class="muted">:${i.port}</span></span><span class="who">${i.lan ? '<span class="muted">區域網路</span>' : i.wait ? '<span class="muted">查詢業者中</span>' : `${i.icon ? logo({ icon: i.icon, name: i.org }) : ''}<span>${esc(i.org ?? '業者不明')}${i.place ? `<span class="muted">　${esc(i.place)}</span>` : ''}${i.host ? `<br><span class="muted host">${esc(i.host)}</span>` : ''}</span>`}</span><span class="muted num">${i.udp != null ? `UDP ${size(i.udp)}/秒` : i.open ? `${i.open} 條` : '連線中'}</span></li>`;
   const html = xs.map(p => { const all = q || appAll.has(p.name), list = all ? p.items : p.items.slice(0, 5); return `<div class="app"><h3>${esc(p.name)}<span class="muted">${p.pids > 1 ? `${p.pids} 個程序，` : ''}${p.items.length} 個位址</span></h3><ul>${list.map(row).join('')}</ul>${p.items.length > 5 && !q ? `<button class="lnk" data-more="${esc(p.name)}">${all ? '收起' : `顯示其餘 ${p.items.length - 5} 個`}</button>` : ''}</div>`; }).join('') || `<p class="note">${q ? '沒有符合的連線。' : '目前沒有對外連線。'}</p>`;
   if (html === appHtml) return;
   const f = document.activeElement?.dataset, key = f?.ip ? `[data-ip="${f.ip}"]` : f?.more ? `[data-more="${CSS.escape(f.more)}"]` : null;
   $('#apps').innerHTML = appHtml = html; if (key) $('#apps').querySelector(key)?.focus({ preventScroll: true });
 }
+$('#udpgo').addEventListener('click', async e => { e.target.disabled = true; try { await api(`/api/programs/udp?on=${+(apps?.udp?.state !== 'on')}`, { method: 'POST' }); } catch (x) { $('#appsum').textContent = x.message; } setTimeout(loadApps, 300); });
+try { $('#appsort').value = localStorage.getItem('appsort') ?? ''; } catch { /* 無法記住時用預設 */ }
+if ($('#appsort').selectedIndex < 0) $('#appsort').value = '';
+$('#appsort').addEventListener('change', e => { try { localStorage.setItem('appsort', e.target.value); } catch { /* 同上 */ } renderApps(); });
 $('#appq').addEventListener('input', renderApps); $('#applan').addEventListener('change', renderApps);
 $('#apps').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.ip) return openService('ip:' + b.dataset.ip); const n = b.dataset.more; appAll.has(n) ? appAll.delete(n) : appAll.add(n); renderApps(); });
 $('#labtabs').addEventListener('click', e => { const b = e.target.closest('[data-b]'); if (!b) return; localStorage.setItem('labtab', labTab = b.dataset.b); showLab(); });

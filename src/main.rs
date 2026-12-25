@@ -26,6 +26,7 @@ mod speed;
 mod stats;
 mod tables;
 mod traffic;
+mod udp;
 mod update;
 mod util;
 mod webpage;
@@ -52,6 +53,8 @@ fn prepare() -> Result<App, String> {
 }
 
 fn main() {
+    // 有系統管理員權限的小幫手，不碰設定檔與資料庫
+    if let [_, k, port, token] = std::env::args().collect::<Vec<_>>().as_slice() && k == udp::ARG { return udp::helper(port.parse().unwrap_or(0), token); }
     let serve = std::env::args().any(|a| a == "--serve");
     std::panic::set_hook(Box::new(|i| write_log(&format!("程式錯誤：{i}"))));
     let r = prepare().and_then(|app| {
