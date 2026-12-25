@@ -29,7 +29,7 @@ static SHOW: OnceLock<usize> = OnceLock::new();
 fn send(e: Ev) { if let Some(p) = PROXY.get() { let _ = p.send_event(e); } }
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
 
-pub fn message(s: &str) { unsafe { MessageBoxW(null_mut(), wide(s).as_ptr(), wide("NetWatch").as_ptr(), MB_ICONERROR | MB_OK); } }
+pub fn message(s: &str) { unsafe { MessageBoxW(null_mut(), wide(s).as_ptr(), wide("NetWatch 一纜無遺").as_ptr(), MB_ICONERROR | MB_OK); } }
 fn open(target: &str) { unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null(), null(), SW_SHOWNORMAL); } }
 /// 重複執行時，通知既有的執行個體把視窗叫出來
 pub fn first_instance() -> bool {
@@ -49,7 +49,7 @@ fn register_toast(data: &Path) -> Result<(), String> {
     let icon = data.join("notify.png");
     std::fs::write(&icon, include_bytes!("../desktop/netwatch.png")).map_err(|e| e.to_string())?;
     let key = wide(&format!("Software\\Classes\\AppUserModelId\\{APP_ID}"));
-    for (k, v) in [("DisplayName", "NetWatch".to_string()), ("IconUri", icon.to_string_lossy().into_owned())] {
+    for (k, v) in [("DisplayName", "NetWatch 一纜無遺".to_string()), ("IconUri", icon.to_string_lossy().into_owned())] {
         let v = wide(&v);
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(wide(k).as_ptr()), REG_SZ.0, Some(v.as_ptr() as _), (v.len() * 2) as u32) }.ok().map_err(|e| e.to_string())?;
     }
@@ -87,7 +87,7 @@ unsafe fn menu(h: HWND) {
     unsafe {
         let (m, mut p) = (CreatePopupMenu(), POINT { x: 0, y: 0 });
         let add = |f, id, s: &str| { AppendMenuW(m, f, id, wide(s).as_ptr()); };
-        add(MF_GRAYED, 0, concat!("NetWatch v", env!("CARGO_PKG_VERSION")));
+        add(MF_GRAYED, 0, concat!("NetWatch 一纜無遺 v", env!("CARGO_PKG_VERSION")));
         add(MF_GRAYED, 0, &crate::util::lock(&TITLE).replace('&', "&&"));
         add(MF_SEPARATOR, 0, "");
         add(MF_STRING, 1, "開啟 NetWatch");
@@ -182,7 +182,7 @@ impl Drop for Tray { fn drop(&mut self) { unsafe { Shell_NotifyIconW(NIM_DELETE,
 type Place = (i32, i32, u32, u32, bool); // 位置、大小、是否最大化
 struct View { web: WebView, win: Window }
 fn create(t: &EventLoopWindowTarget<Ev>, ctx: &mut WebContext, url: &str, at: Option<Place>) -> Result<View, String> {
-    let mut b = WindowBuilder::new().with_title("NetWatch").with_theme(Some(Theme::Dark)).with_background_color((4, 10, 18, 255)).with_min_inner_size(LogicalSize::new(380.0, 480.0)).with_window_icon(Icon::from_resource(1, None).ok());
+    let mut b = WindowBuilder::new().with_title("NetWatch 一纜無遺").with_theme(Some(Theme::Dark)).with_background_color((4, 10, 18, 255)).with_min_inner_size(LogicalSize::new(380.0, 480.0)).with_window_icon(Icon::from_resource(1, None).ok());
     // 螢幕可能已經更換，只還原仍看得到的位置
     let seen = at.filter(|a| a.2 > 0 && t.available_monitors().any(|m| { let (p, s) = (m.position(), m.size()); let (x, y) = (a.0 + a.2 as i32 / 2, a.1 + 20); x >= p.x && x < p.x + s.width as i32 && y >= p.y && y < p.y + s.height as i32 }));
     b = match seen { Some(a) => b.with_position(PhysicalPosition::new(a.0, a.1)).with_inner_size(PhysicalSize::new(a.2, a.3)), None => {

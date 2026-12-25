@@ -34,7 +34,7 @@ async function loadState() {
   const v = state.verdict ?? { level: 'learning', title: '啟動中', detail: '' };
   $('#verdict').innerHTML = `${icon(v.level)}<h1>${esc(v.title)}</h1><p title="${esc(v.detail)}">${esc(v.detail)}</p>`;
   document.documentElement.dataset.level = v.level;
-  document.title = `${v.level === 'good' || v.level === 'learning' ? '' : '⚠ '}${v.title}｜NetWatch`;
+  document.title = `${v.level === 'good' || v.level === 'learning' ? '' : '⚠ '}${v.title}｜NetWatch 一纜無遺`;
   $('#ver').textContent = `v${state.version}`;
   const up = state.update, nv = $('#newver'); nv.hidden = !up; if (up) { nv.textContent = up.progress?.step ? '更新中' : `更新 ${up.version}`; nv.title = '有新版本'; } renderUpdate();
   const m = state.mobile;

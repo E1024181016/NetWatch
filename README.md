@@ -1,8 +1,10 @@
-# NetWatch 海外連線監測
+# NetWatch 一纜無遺
+
+台灣海外連線監測。名稱取自「一覽無遺」與海纜。
 
 在本機持續量測台灣到海外的連線與 DNS，並對照官方海纜障礙公告，協助判斷「慢」的原因是本機、ISP、國際路徑還是 DNS。
 
-目前版本：2.10.0，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
+目前版本：2.10.1，更新內容見 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 功能
 
