@@ -36,12 +36,30 @@ async function loadState() {
   document.documentElement.dataset.level = v.level;
   document.title = `${v.level === 'good' || v.level === 'learning' ? '' : '⚠ '}${v.title}｜NetWatch`;
   $('#ver').textContent = `v${state.version}`;
+  const up = state.update, nv = $('#newver'); nv.hidden = !up; if (up) { nv.textContent = up.progress?.step ? '更新中' : `更新 ${up.version}`; nv.title = '有新版本'; } renderUpdate();
   const m = state.mobile;
   document.querySelectorAll('[data-pc]').forEach(x => x.textContent = PC());
   $('#bgpanel').hidden = !m; if (m) { $('#bg').setAttribute('aria-pressed', m.background); $('#bg').textContent = m.background ? '已開啟' : '已關閉'; }
   $('#meta').textContent = `${m ? `${m.net ?? '沒有網路'}　` : ''}${m && state.gateway?.ok !== false ? '' : `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　`}更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
   renderFaults(); renderSpecs(); renderDnsMap(); renderRoutes(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderMine(); renderRegions(); paintCables();
 }
+
+// ---------- 更新 ----------
+let upOpen = false, upTimer = null, upShown = false;
+function renderUpdate() {
+  const u = state.update;
+  // 從系統匣開始更新時，自動顯示進度
+  if (u?.progress?.step && !upShown && !$('#trace').open) { upShown = upOpen = true; $('#trace').showModal(); }
+  if (!u && upOpen) $('#trace').close(); // 已更新完成
+  if (!upOpen || !u) return;
+  const p = u.progress ?? {}, link = `<a href="${esc(u.url)}" target="_blank" rel="noopener">在 GitHub 查看更新內容${u.auto ? '' : '並下載'}</a>`;
+  $('#tracebody').innerHTML = `<h2>NetWatch ${esc(u.version)}</h2><p>目前是 ${esc(state.version)}。</p>${p.step ? `<p class="step">${esc(p.step)}${p.percent ? `　${p.percent}%` : ''}</p><div id="upbar"><i style="width:${p.percent}%"></i></div><p class="note">完成後會自動關閉並開啟新版。</p>`
+    : `${p.error ? `<p class="err">${esc(p.error)}</p>` : ''}${u.auto ? '<p>按下後會從 GitHub 下載並核對檔案，再自動關閉、換上新版並重新開啟，紀錄和設定都會保留。新版無法啟動時會換回目前的版本。</p><button class="go" id="upgo">更新並重新啟動</button>' : ''}`}<p>${link}</p>`;
+  clearTimeout(upTimer); if (p.step) upTimer = setTimeout(loadState, 700);
+}
+$('#newver').addEventListener('click', () => { upOpen = true; renderUpdate(); $('#trace').showModal(); });
+$('#trace').addEventListener('close', () => { upOpen = false; });
+$('#tracebody').addEventListener('click', async e => { if (e.target.id !== 'upgo') return; e.target.disabled = true; try { await api('/api/update', { method: 'POST' }); } catch (x) { e.target.insertAdjacentHTML('beforebegin', `<p class="err">${esc(x.message)}</p>`); return; } setTimeout(loadState, 300); });
 
 const srcErr = k => state.sources[k].error ? `<p class="err">更新失敗：${esc(state.sources[k].error)}。${state.sources[k].ts ? `顯示 ${when(state.sources[k].ts)} 的資料。` : ''}</p>` : '';
 const localDay = () => new Date().toLocaleDateString('sv');
@@ -119,9 +137,10 @@ function renderTraffic() {
   const start = pc && new Date(pc.from), since = start && (start.getHours() || start.getMinutes() > 1) ? `（${start.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })} 起）` : '';
   const row = (name, big, note, extra = '') => `<div class="tf"><strong>${name}</strong><span class="big">${big}</span><span class="muted" title="${esc(note)}">${esc(note)}</span>${extra}</div>`;
   $('#traffic').innerHTML = row(PC(), r ? `↓ ${size(r.rx)}/秒　↑ ${size(r.tx)}/秒` : pc ? '量測中' : '讀取不到網路介面', pc ? `今天${since}下載 ${size(pc.rx)}，上傳 ${size(pc.tx)}；${state.mobile ? '所有 App 合計，只在監測期間累計' : '含區域網路與遠端桌面'}` : '',
-      pc?.recent.length > 1 ? `<svg viewBox="0 0 120 28" preserveAspectRatio="none" role="img" aria-label="最近十分鐘的下載與上傳"><polyline class="l l0" points="${line(0)}"/><polyline class="l l1" points="${line(1)}"/></svg>` : '')
+      '<span class="tx">' + (state.mini == null ? '' : `<button class="lnk" id="minigo">${state.mini ? '關閉小視窗' : '開啟小視窗'}</button>`) + (pc?.recent.length > 1 ? `<svg viewBox="0 0 120 28" preserveAspectRatio="none" role="img" aria-label="最近十分鐘的下載與上傳"><polyline class="l l0" points="${line(0)}"/><polyline class="l l1" points="${line(1)}"/></svg>` : '') + '</span>')
     + row('台灣 TPIX 交換量', x ? `${bits(x.now)}　約 ${size(x.now / 8)}/秒` : tpixError ? '更新失敗' : '讀取中', x ? `不是海纜流量；24 小時平均 ${bits(x.avg)}，最高 ${bits(x.max)}；${old ? '資料停在' : '更新於'} ${when(x.at)}` : tpixError ?? '', x ? `<a href="${esc(x.page)}" target="_blank" rel="noopener">來源</a>` : '');
 }
+$('#traffic').addEventListener('click', async e => { if (e.target.id !== 'minigo') return; e.target.disabled = true; try { await api(`/api/mini?on=${+!state.mini}`, { method: 'POST' }); } catch { /* 下次更新時恢復 */ } setTimeout(loadState, 400); });
 const capText = c => c?.cap ? `${c.cap.tbps} Tbps${c.cap.more ? ' 以上' : ''}` : null;
 const capLine = c => `${c?.length ? `全長 ${esc(c.length.replace('km', '公里'))}，` : ''}${c?.cap ? `設計容量 ${capText(c)}（最多約每秒 ${size(c.cap.tbps / 8 * 1e12)}${c.cap.old ? '，早期數字，可能已擴充' : ''}）` : '設計容量未查到'}`;
 function renderSpecs() {

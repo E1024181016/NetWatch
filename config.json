@@ -6,6 +6,7 @@
   "routeIntervalMin": 15,
   "retentionDays": 30,
   "webhookUrl": "",
+  "updateCheck": true,
   "regions": [
     { "id": "tw", "name": "台灣境內", "domestic": true, "targets": [
       { "id": "tw-hinet", "icon": "hinet", "name": "中華電信", "host": "speed.hinet.net" },

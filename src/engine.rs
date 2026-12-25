@@ -10,7 +10,7 @@ use crate::services::{self, Alert, Notice, Seen};
 use crate::tables::{self as T, get};
 use crate::traffic::{self, Usage};
 use crate::util::{lock, now, par, secs, DAY};
-use crate::{log, os, sources};
+use crate::{log, os, sources, update};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex};
 mod lab;
 
 
-pub enum Note { Event { level: String, title: String, detail: String }, Status { level: String, title: String } }
+pub enum Note { Event { level: String, title: String, detail: String }, Status { level: String, title: String },
+    /// 有新版本；只通知一次
+    Update { title: String, detail: String } }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct RouteRec { at: i64, ip: String, reached: bool, max: u8, hops: Vec<Hop>, segments: Vec<Segment>, state: RouteState }
@@ -40,7 +42,15 @@ struct Mem {
 }
 struct Path { ip: String, reached: bool, max: u8, hops: Vec<Hop>, segments: Vec<Segment>, sig: Vec<String> }
 
+/// 小視窗的開關、開始更新、更新進度
+pub struct Desk { pub mini: fn(bool), pub update: fn(), pub progress: fn() -> Value }
+/// 小視窗需要的摘要；regions 為 (代號, 名稱, 是否境內, 狀態, 最快端點的延遲)
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg(not(target_os = "android"))]
+pub struct Glance { pub level: String, pub title: String, pub regions: Vec<(String, String, bool, &'static str, Option<f64>)> }
 pub struct Engine {
+    /// 由電腦版的視窗程式處理的動作；其他平台不設定
+    desk: std::sync::OnceLock<Desk>, mini_on: std::sync::atomic::AtomicBool,
     pub cfg: Config, pub db: Db, targets: Vec<Target>, resolvers: Mutex<Arc<Vec<Resolver>>>, checkers: Vec<Resolver>,
     m: Mutex<Mem>, notify: Box<dyn Fn(Note) + Send + Sync>,
     svc_want: Mutex<String>, svc_run: Mutex<()>, svc_cache: Mutex<HashMap<String, Value>>,
@@ -59,7 +69,7 @@ fn mobile() -> Value { json!({ "net": os::net().map(|n| n.name), "metered": os::
 #[cfg(not(target_os = "android"))]
 fn mobile() -> Value { Value::Null }
 fn capacity(id: &str) -> Value { json!(get(T::CAPACITY, id).map(|(t, more, old, src)| json!({ "tbps": t, "more": more, "old": old, "src": src }))) }
-const SOURCES: [&str; 6] = ["cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
+const SOURCES: [&str; 7] = ["update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
 /// 地圖已移除的舊海纜
 const APCN2: [&str; 5] = ["jp", "kr", "cn", "hk", "sg"];
 
@@ -85,7 +95,7 @@ impl Engine {
         let checkers = cfg.dns.resolvers.iter().chain(&cfg.blocking.extra_resolvers).cloned().collect();
         let targets = cfg.regions.iter().flat_map(|r| r.targets.clone()).collect();
         let lab = lab::Lab::load(&db);
-        Arc::new(Engine { cfg, lab, db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
+        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, lab, db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -112,8 +122,25 @@ impl Engine {
         self.repeat("IODA", 4, 600, |e| { e.refresh("ioda", sources::fetch_ioda); });
         self.repeat("維修公告", 4, 1800, |e| { e.refresh("maintenance", sources::fetch_maintenance); });
         self.repeat("TPIX", 4, 300, |e| { e.refresh("tpix", traffic::fetch_tpix); });
+        if c.update_check { self.repeat("新版本", 20, 3600, |e| { if e.stale("update", DAY / 2) { e.check_update(); } }); }
         // 障礙定位需要海纜路線，因此先取得地圖
         self.repeat("海纜", 4, 1800, |e| { if e.stale("cables", 7 * DAY) { e.refresh("cables", sources::fetch_cables); } e.refresh_faults(); });
+    }
+    /// 比目前新的版本
+    pub fn new_version(&self) -> Option<String> {
+        let v = Self::data(&lock(&self.m), "update")?["version"].as_str()?.to_string();
+        update::newer(&v, env!("CARGO_PKG_VERSION")).then_some(v)
+    }
+    /// 每個新版本只通知一次；回傳錯誤訊息
+    pub fn check_update(&self) -> Option<String> {
+        self.refresh("update", update::fetch);
+        if let Some(e) = lock(&self.m).src.get("update").and_then(|s| s.error.clone()) { return Some(e); }
+        if let Some(v) = self.new_version() && self.db.get::<String>("toldUpdate").is_none_or(|x| x.0 != v) {
+            self.db.set("toldUpdate", &v);
+            log!("有新版本 {v}");
+            (self.notify)(Note::Update { title: format!("NetWatch 有新版本 {v}"), detail: format!("目前是 {}。{}", env!("CARGO_PKG_VERSION"), if self.desk.get().is_some() { "點這則通知開啟 NetWatch，再按右上方的更新。" } else { "可到 GitHub 下載新版。" }) });
+        }
+        None
     }
     /// 單次出錯只記錄，下一輪照常
     fn repeat(self: &Arc<Self>, name: &'static str, delay: u64, every: u64, f: impl Fn(&Engine) + Send + 'static) {
@@ -504,11 +531,27 @@ impl Engine {
     }
 
     // ---------- 給畫面的資料 ----------
+    #[cfg(not(target_os = "android"))]
+    pub fn glance(&self) -> Glance {
+        let m = lock(&self.m);
+        let v = &m.state["verdict"];
+        Glance { level: v["level"].as_str().unwrap_or("learning").into(), title: v["title"].as_str().unwrap_or("啟動中").into(),
+            regions: arr(&m.state["regions"]).iter().map(|r| (st(r, "id").into(), st(r, "name").replace("台灣境內", "台灣"), r["domestic"] == true,
+                match st(r, "state") { "down" => "down", "degraded" => "degraded", _ => "ok" }, arr(&r["targets"]).iter().filter_map(|t| t["rtt"].as_f64()).reduce(f64::min))).collect() }
+    }
+    #[cfg(not(target_os = "android"))]
+    pub fn offer(&self, d: Desk) { let _ = self.desk.set(d); }
+    #[cfg(not(target_os = "android"))]
+    pub fn set_mini(&self, on: bool) { self.mini_on.store(on, std::sync::atomic::Ordering::SeqCst); }
+    /// 這個平台沒有小視窗時回傳 false
+    pub fn ask_mini(&self, on: bool) -> bool { self.desk.get().map(|d| (d.mini)(on)).is_some() }
+    pub fn ask_update(&self) -> bool { self.new_version().is_some() && self.desk.get().map(|d| (d.update)()).is_some() }
     pub fn state(&self) -> Value {
         let events = self.db.events(60);
         let m = lock(&self.m);
         let data = |k: &str| Self::data(&m, k).map(|d| (*d).clone());
         let src = |k: &str| { let s = m.src.get(k); json!({ "ts": s.and_then(|s| s.ts), "error": s.and_then(|s| s.error.as_ref()) }) };
+        let self_update = data("update").and_then(|d| d["version"].as_str().map(str::to_string)).filter(|v| update::newer(v, env!("CARGO_PKG_VERSION"))).map(|v| json!({ "version": v, "url": update::page(&v), "auto": self.desk.get().is_some(), "progress": self.desk.get().map(|d| (d.progress)()) }));
         let mut o = m.state.clone();
         let routes: serde_json::Map<String, Value> = self.targets.iter().filter_map(|t| {
             let r = m.routes.get(&t.id)?;
@@ -539,7 +582,7 @@ impl Engine {
             ("version", json!(env!("CARGO_PKG_VERSION"))), ("now", json!(now())), ("interval", json!(self.cfg.probe_interval_sec)), ("events", json!(events)),
             ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
             ("traffic", json!({ "tpix": tp, "tpixError": tpix.and_then(|s| s.error.as_ref()), "pc": pc })), ("services", json!(m.svc_view)), ("localFault", json!(m.local_fault)), ("cables", json!(cables)),
-            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "cables": src("cables") })), ("mobile", mobile()), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
+            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
         ] { o[k] = v; }
         o
     }

@@ -19,6 +19,7 @@ mod speed;
 mod stats;
 mod tables;
 mod traffic;
+mod update;
 mod util;
 mod webpage;
 
@@ -105,6 +106,6 @@ extern "system" fn Java_app_netwatch_monitor_Core_request(mut env: JNIEnv, _c: J
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_netwatch_monitor_Core_next(mut env: JNIEnv, _c: JClass) -> jstring {
     let n = { let g = util::lock(&NOTES); match g.as_ref().map(|r| r.recv_timeout(util::secs(30))) { Some(Ok(n)) => Some(n), Some(Err(RecvTimeoutError::Timeout)) => None, _ => { std::thread::sleep(util::secs(1)); None } } };
-    let s = match n { Some(Note::Event { level, title, detail }) => format!("E\n{level}\n{title}\n{detail}"), Some(Note::Status { level, title }) => format!("S\n{level}\n{title}"), None => String::new() };
+    let s = match n { Some(Note::Event { level, title, detail }) => format!("E\n{level}\n{title}\n{detail}"), Some(Note::Update { title, detail }) => format!("E\ngood\n{title}\n{detail}"), Some(Note::Status { level, title }) => format!("S\n{level}\n{title}"), None => String::new() };
     out(&mut env, &s)
 }

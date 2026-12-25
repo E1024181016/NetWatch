@@ -9,10 +9,12 @@ mod dnspath;
 mod engine;
 mod games;
 mod http;
+mod mini;
 #[path = "win.rs"]
 mod os;
 mod probes;
 mod routes;
+mod selfup;
 mod serve;
 mod services;
 mod sources;
@@ -20,6 +22,7 @@ mod speed;
 mod stats;
 mod tables;
 mod traffic;
+mod update;
 mod util;
 mod webpage;
 
@@ -48,6 +51,12 @@ fn main() {
     let serve = std::env::args().any(|a| a == "--serve");
     std::panic::set_hook(Box::new(|i| write_log(&format!("程式錯誤：{i}"))));
     let r = prepare().and_then(|app| {
+        let a: Vec<String> = std::env::args().collect();
+        if let [_, k, pid, exe] = a.as_slice() && k == "--swap" {
+            open_log(&app.home.join("data").join("netwatch.log"));
+            selfup::swap(pid.parse().unwrap_or(0), Path::new(exe));
+            return Ok(());
+        }
         if !serve && !desktop::first_instance() { return Ok(()); }
         open_log(&app.home.join("data").join("netwatch.log"));
         let db = db::Db::open(&app.home.join("data").join("netwatch.db")).map_err(|e| format!("無法開啟監測資料庫：{e}"))?;

@@ -154,6 +154,10 @@ footer{padding-bottom:32px}
 #ipform{margin-top:0}
 .hops .no{min-width:1.5em;color:var(--ink2);font-size:13px;font-variant-numeric:tabular-nums}
 
+#newver{margin-left:8px;padding:1px 7px;border:1px solid var(--glow);font-size:12px;white-space:nowrap;color:var(--glow)}#newver:hover{background:rgba(76,201,255,.14)}
+
+.tx{display:flex;align-items:center;gap:10px;margin-left:auto}#minigo{font-size:13px}#upbar{height:8px;margin:12px 0;border:1px solid var(--border)}#upbar i{display:block;height:100%;background:var(--glow)}
+
 /* ========== 自訂目標、統計、檢測 ========== */
 [hidden]{display:none!important}
 #nav i{font-style:normal}

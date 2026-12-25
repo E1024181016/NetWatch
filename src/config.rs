@@ -15,6 +15,8 @@ pub struct Config {
     pub retention_days: i64,
     #[serde(default)]
     pub webhook_url: String,
+    #[serde(default = "yes")]
+    pub update_check: bool,
     pub regions: Vec<Region>,
     pub dns: Dns,
     #[serde(default)]
@@ -24,6 +26,7 @@ pub struct Config {
     #[serde(default)]
     pub services: Vec<Service>,
 }
+fn yes() -> bool { true }
 fn d15() -> i64 { 15 }
 fn d60() -> u64 { 60 }
 fn d180() -> u64 { 180 }

@@ -1,7 +1,7 @@
 //! 視窗、系統匣與 Windows 通知
 use crate::db::Db;
-use crate::engine::{Engine, Note};
-use crate::{log, serve, App};
+use crate::engine::{Desk, Engine, Note};
+use crate::{log, mini, selfup, serve, App};
 use std::ptr::{null, null_mut};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -23,11 +23,11 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
-enum Ev { Note(Note), Show, Folder, Quit, TaskbarCreated }
+enum Ev { Note(Note), Show, Folder, Quit, TaskbarCreated, Mini(bool), Check, Checked(Option<String>), Update }
 static PROXY: OnceLock<EventLoopProxy<Ev>> = OnceLock::new();
 static SHOW: OnceLock<usize> = OnceLock::new();
 fn send(e: Ev) { if let Some(p) = PROXY.get() { let _ = p.send_event(e); } }
-fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
 
 pub fn message(s: &str) { unsafe { MessageBoxW(null_mut(), wide(s).as_ptr(), wide("NetWatch").as_ptr(), MB_ICONERROR | MB_OK); } }
 fn open(target: &str) { unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null(), null(), SW_SHOWNORMAL); } }
@@ -81,6 +81,8 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
 }
 static TITLE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// 有新版本時的版本號
+static NEW: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 unsafe fn menu(h: HWND) {
     unsafe {
         let (m, mut p) = (CreatePopupMenu(), POINT { x: 0, y: 0 });
@@ -89,7 +91,11 @@ unsafe fn menu(h: HWND) {
         add(MF_GRAYED, 0, &crate::util::lock(&TITLE).replace('&', "&&"));
         add(MF_SEPARATOR, 0, "");
         add(MF_STRING, 1, "開啟 NetWatch");
+        let open = mini::OPEN.load(std::sync::atomic::Ordering::SeqCst);
+        add(if open { MF_CHECKED } else { MF_STRING }, 4, "桌面小視窗");
         add(MF_STRING, 2, "開啟資料夾");
+        let new = crate::util::lock(&NEW).clone();
+        add(MF_STRING, 5, &new.as_ref().map_or("檢查更新".into(), |v| format!("更新到 {v} 並重新啟動")));
         add(MF_STRING, 3, "結束監測");
         SetMenuDefaultItem(m, 1, 0);
         GetCursorPos(&mut p);
@@ -97,12 +103,13 @@ unsafe fn menu(h: HWND) {
         let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, 0, h, null());
         PostMessageW(h, WM_NULL, 0, 0);
         DestroyMenu(m);
-        match c { 1 => send(Ev::Show), 2 => send(Ev::Folder), 3 => send(Ev::Quit), _ => {} }
+        match c { 1 => send(Ev::Show), 2 => send(Ev::Folder), 3 => send(Ev::Quit), 4 => send(Ev::Mini(!open)), 5 => send(if new.is_some() { Ev::Update } else { Ev::Check }), _ => {} }
     }
 }
 /// 依狀態畫出圓形圖示
-fn level_icon(level: &str) -> HICON {
-    let n = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
+fn tray_icon(level: &str) -> HICON { level_icon(level, unsafe { GetSystemMetrics(SM_CXSMICON) }) }
+pub fn level_icon(level: &str, n: i32) -> HICON {
+    let n = n.clamp(16, 64);
     let c: [f32; 3] = match level { "good" => [53., 208., 127.], "warning" => [251., 179., 21.], "serious" => [241., 138., 89.], "critical" => [255., 85., 88.], _ => [138., 163., 179.] };
     let (r, dark) = (n as f32 / 2.0, [7f32, 24., 39.]);
     let mut px = Vec::with_capacity((n * n * 4) as usize);
@@ -138,7 +145,7 @@ impl Tray {
             (wc.hInstance, wc.lpszClassName) = (inst, class.as_ptr());
             RegisterClassW(&wc);
             let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), inst, null());
-            let t = Tray { hwnd, icon: level_icon("learning"), level: "learning".into(), title: "啟動中".into(), toasts, shown: None };
+            let t = Tray { hwnd, icon: tray_icon("learning"), level: "learning".into(), title: "啟動中".into(), toasts, shown: None };
             t.add();
             t
         }
@@ -152,7 +159,7 @@ impl Tray {
     fn add(&self) { *crate::util::lock(&TITLE) = self.title.clone(); unsafe { Shell_NotifyIconW(NIM_ADD, &self.data(NIF_ICON | NIF_MESSAGE | NIF_TIP)); } }
     fn status(&mut self, level: String, title: String) {
         if self.level == level && self.title == title { return; }
-        let old = if self.level != level { std::mem::replace(&mut self.icon, level_icon(&level)) } else { null_mut() };
+        let old = if self.level != level { std::mem::replace(&mut self.icon, tray_icon(&level)) } else { null_mut() };
         (self.level, self.title) = (level, title);
         *crate::util::lock(&TITLE) = self.title.clone();
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data(NIF_ICON | NIF_TIP)); if !old.is_null() { DestroyIcon(old); } }
@@ -205,29 +212,53 @@ pub fn run(app: App, db: Db) -> Result<(), String> {
     log!("NetWatch v{} 執行中：{url}", env!("CARGO_PKG_VERSION"));
     if let Some(h) = SHOW.get().copied() { std::thread::spawn(move || loop { if unsafe { WaitForSingleObject(h as _, INFINITE) } != 0 { return; } send(Ev::Show); }); }
 
+    engine.offer(Desk { mini: |on| send(Ev::Mini(on)), update: || send(Ev::Update), progress: selfup::view });
+    let ask: fn(mini::Ask) = |a| send(match a { mini::Ask::Main => Ev::Show, mini::Ask::Close => Ev::Mini(false) });
+    if engine.db.get::<mini::Options>("mini").is_some_and(|x| x.0.on) { send(Ev::Mini(true)); }
+    *crate::util::lock(&NEW) = engine.new_version();
     let mut tray = Some(Tray::new(&app.home.join("data")));
+    if let Some(t) = &mut tray {
+        if std::env::args().any(|a| a == "--updated") { t.notify(concat!("已更新到 ", env!("CARGO_PKG_VERSION")), "紀錄與設定都已保留。", "good"); }
+        if std::env::args().any(|a| a == "--reverted") { t.notify("更新沒有成功", concat!("新版無法正常啟動，已換回 ", env!("CARGO_PKG_VERSION"), "，紀錄與設定不受影響。"), "warning"); }
+    }
     let mut ctx = WebContext::new(Some(app.home.join("data").join("webview")));
     let mut view: Option<View> = None;
     el.run(move |ev, t, cf| {
         *cf = ControlFlow::Wait;
         match ev {
-            Event::NewEvents(StartCause::Init) | Event::UserEvent(Ev::Show) => {
+            ref ev @ (Event::NewEvents(StartCause::Init) | Event::UserEvent(Ev::Show)) => {
                 if let Some(v) = &view { v.win.set_minimized(false); v.win.set_focus(); let _ = v.web.focus(); return; }
                 match create(t, &mut ctx, &url, engine.db.get::<Place>("window").map(|x| x.0)) {
                     Ok(v) => { v.win.set_focus(); view = Some(v); }
                     Err(e) => { log!("無法建立視窗，改用瀏覽器：{e}"); open(&url); }
                 }
+                if matches!(ev, Event::NewEvents(_)) { selfup::confirm(); }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 if let Some(v) = view.take() { remember(&engine, &v.win); }
                 if engine.db.get::<bool>("toldBackground").is_none() {
                     engine.db.set("toldBackground", &true);
-                    if let Some(t) = &mut tray { t.notify("NetWatch 仍在背景監測", "點系統匣圖示可再次開啟；要完全停止請按右鍵選「結束監測」。", "good"); }
+                    if let Some(t) = &mut tray { t.notify("NetWatch 仍在背景監測", "點系統匣圖示可再次開啟，按右鍵可開啟桌面小視窗；要完全停止請選「結束監測」。", "good"); }
                 }
             }
             Event::UserEvent(Ev::Note(Note::Status { level, title })) => if let Some(t) = &mut tray { t.status(level, title); },
             Event::UserEvent(Ev::Note(Note::Event { level, title, detail })) => if let Some(t) = &mut tray { t.notify(&title, &detail, &level); },
+            Event::UserEvent(Ev::Note(Note::Update { title, detail })) => { *crate::util::lock(&NEW) = engine.new_version(); if let Some(t) = &mut tray { t.notify(&title, &detail, "good"); } }
+            // 開啟主畫面以顯示進度
+            Event::UserEvent(Ev::Update) => if let Some(v) = engine.new_version() { selfup::start(v, || send(Ev::Quit)); send(Ev::Show); },
+            // 查詢可能要幾秒，不可卡住視窗
+            Event::UserEvent(Ev::Check) => { let e = engine.clone(); std::thread::spawn(move || send(Ev::Checked(e.check_update()))); }
+            Event::UserEvent(Ev::Checked(err)) => {
+                let new = engine.new_version();
+                *crate::util::lock(&NEW) = new.clone();
+                if let Some(t) = &mut tray { match (err, new) {
+                    (Some(e), _) => t.notify("無法檢查更新", &format!("{e}。請稍後再試。"), "warning"),
+                    (_, Some(v)) => t.notify(&format!("NetWatch 有新版本 {v}"), "點這則通知開啟 NetWatch，再按右上方的更新。", "good"),
+                    _ => t.notify("已是最新版本", concat!("目前是 ", env!("CARGO_PKG_VERSION"), "。"), "good"),
+                } }
+            }
             Event::UserEvent(Ev::TaskbarCreated) => if let Some(t) = &tray { t.add(); },
+            Event::UserEvent(Ev::Mini(on)) => mini::set(&engine, on, ask),
             Event::UserEvent(Ev::Folder) => open(&app.home.to_string_lossy()),
             Event::UserEvent(Ev::Quit) => {
                 if let Some(v) = view.take() { remember(&engine, &v.win); }
