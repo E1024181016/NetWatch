@@ -98,7 +98,10 @@
   </div>
   <div data-page="events" hidden>
     <section id="bgpanel" hidden><div class="panel"><div class="head"><h2>背景監測</h2><div class="seg"><button id="bg" aria-pressed="false">已關閉</button></div></div><p class="note">開啟後，離開 App 仍會每 15 分鐘檢查一次，異常時跳出通知。會稍微增加耗電；使用行動數據時略過服務與封鎖檢查以節省流量。關閉時只在開啟 App 期間監測。</p></div></section>
-    <section><div class="panel"><h2>事件紀錄</h2><div id="evlist"></div></div></section>
+    <section class="evs">
+      <div class="panel"><h2>事件紀錄</h2><div id="evlist"></div><button class="go" id="evmore" hidden>載入更早的事件</button></div>
+      <div class="panel" id="rp" hidden><div class="head"><h2>事件回放</h2><div class="tools"><button class="lnk" id="rpx">關閉</button></div></div><div id="rpbody" aria-live="polite"></div></div>
+    </section>
   </div>
   <footer id="sources" class="note"></footer>
 </main>

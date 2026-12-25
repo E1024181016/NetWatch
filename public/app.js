@@ -424,9 +424,75 @@ $('#blkform').addEventListener('submit', async e => {
 $('#bg').addEventListener('click', async () => { const on = !state.mobile.background; try { await api(`/app/background?on=${+on}`, { method: 'POST' }); } catch { return; } setTimeout(loadState, 400); });
 function renderSide() {
   $('#ioda').innerHTML = srcErr('ioda') + (state.ioda?.map(s => `<div class="sig"><span>${esc(s.name)}</span>${badge(s.state, s.state === 'ok' ? '正常' : s.state === 'learning' ? '無資料' : '低於平時')}<strong>${s.value?.toLocaleString() ?? '無'}</strong><span class="muted">${s.ratio ? `24 小時中位數的 ${(s.ratio * 100).toFixed(1)}%` : ''}</span><span class="note" style="margin:0">量測於 ${when(s.at)}</span></div>`).join('') ?? '<p class="note">尚未取得資料。</p>');
-  $('#evlist').innerHTML = state.events.map(e => `<div class="ev">${icon(e.level)}<div><time>${when(e.ts)}</time><br><strong>${esc(e.title)}</strong><br>${esc(e.detail)}</div></div>`).join('') || '<p class="note">尚無事件。狀態改變、海纜新增障礙或修復日期變更時會記錄在這裡。</p>';
+  renderEvents();
   $('#sources').innerHTML = `資料來源：<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>（${when(state.sources.faults.ts)}）、<a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">TeleGeography Submarine Cable Map</a>（CC BY-NC-SA）、<a href="https://ioda.inetintel.cc.gatech.edu/country/TW" target="_blank" rel="noopener">IODA</a>（${when(state.sources.ioda.ts)}）、Natural Earth。延遲與 DNS 由本機直接量測。`;
 }
+
+// ---------- 事件與回放 ----------
+let older = [], evHtml = '', rep = null, repId = null, repAt = 0, repTimer = null;
+const hm = t => new Date(t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+function renderEvents() {
+  const seen = new Set(state.events.map(e => e.id)), xs = [...state.events, ...older.filter(e => !seen.has(e.id))];
+  // 量測只保留 30 天，更早的事件沒有資料可以回放
+  const html = xs.map(e => `<div class="ev${e.id === repId ? ' on' : ''}">${icon(e.level)}<div><time>${when(e.ts)}</time>${e.level !== 'good' && state.now - e.ts < 30 * DAY ? `<button class="lnk" data-replay="${e.id}">回放</button>` : ''}<br><strong>${esc(e.title)}</strong><br>${esc(e.detail)}</div></div>`).join('') || '<p class="note">尚無事件。狀態改變、海纜新增障礙或修復日期變更時會記錄在這裡。</p>';
+  if (html !== evHtml) { const f = document.activeElement?.dataset?.replay; $('#evlist').innerHTML = evHtml = html; if (f) $(`[data-replay="${f}"]`)?.focus({ preventScroll: true }); }
+  if (!older.length) $('#evmore').hidden = state.events.length < 60;
+}
+$('#evmore').addEventListener('click', async e => {
+  e.target.disabled = true;
+  try { const xs = await api(`/api/events?before=${(older.at(-1) ?? state.events.at(-1)).id}`); older.push(...xs); renderEvents(); e.target.hidden = xs.length < 60; } catch { /* 可再按一次 */ }
+  e.target.disabled = false;
+});
+$('#evlist').addEventListener('click', e => { const id = +e.target.dataset.replay; if (id) openReplay(id); });
+function stopReplay() { clearInterval(repTimer); repTimer = null; const b = $('#rpgo'); if (b) b.textContent = '播放'; }
+$('#rpx').addEventListener('click', () => { stopReplay(); const id = repId; rep = repId = null; $('#rp').hidden = true; renderEvents(); $(`[data-replay="${id}"]`)?.focus(); });
+async function openReplay(id) {
+  stopReplay(); repId = id; rep = null; $('#rp').hidden = false; renderEvents();
+  $('#rpbody').innerHTML = '<p class="step">正在整理當時的紀錄…</p>';
+  try { const r = await api(`/api/replay?id=${id}`); if (repId !== id) return; rep = r; } catch (x) { if (repId === id) $('#rpbody').innerHTML = `<p class="err">${esc(x.message)}</p>`; return; }
+  drawReplay();
+  if (innerWidth <= 960) { const h = $('header'); scrollTo(0, Math.max(0, $('#rp').getBoundingClientRect().top + scrollY - (getComputedStyle(h).position === 'sticky' ? h.offsetHeight : 0) - 10)); }
+}
+const RS = { ok: '正常', partial: '單一端點異常', degraded: '品質下降', down: '連不上', learning: '平時值不足', none: '沒有紀錄' };
+const repTime = i => rep.from + i * rep.step;
+function drawReplay() {
+  const r = rep, end = r.n - 1, pos = t => Math.max(0, Math.min(100, (t - r.from) / (end * r.step) * 100));
+  // 相同狀態的連續格子合併，寬度依格數
+  const strip = l => { const v = []; for (const c of l.cells) v.at(-1)?.s === c.s ? v.at(-1).n++ : v.push({ s: c.s, n: 1 }); return v.map(x => `<i class="r-${x.s}" style="flex:${x.n}"></i>`).join(''); };
+  const ticks = innerWidth <= 480 ? [0, .5, 1] : [0, .25, .5, .75, 1], used = new Set(r.lanes.flatMap(l => l.cells.map(c => c.s)));
+  $('#rpbody').innerHTML = `<p class="rpt">${icon(r.event.level)}<span><strong>${esc(r.event.title)}</strong><br><span class="muted">${when(r.event.ts)} 通報</span></span></p>
+    <ul class="rps">${r.text.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <div class="rpc"><button class="go" id="rpgo">播放</button><input type="range" id="rpr" min="0" max="${end}" value="0" aria-label="回放時間"><b id="rptime"></b></div>
+    <div class="rpg" id="rpg"><span class="muted">事件</span><div class="rpm">${r.marks.map(m => `<span class="${m.id === r.event.id ? 'me' : ''}" style="left:${pos(m.ts)}%" data-m="${m.id}">${icon(m.level)}</span>`).join('')}</div><span></span>
+    ${r.lanes.map((l, i) => `<span>${esc(l.name)}</span><div class="rpl" data-l="${i}">${strip(l)}</div><span class="num" id="rv${i}"></span>`).join('')}
+    <span></span><div class="rpx">${ticks.map(p => `<span style="left:${p * 100}%">${hm(r.from + p * end * r.step)}</span>`).join('')}</div><span></span>
+    <div class="rpo" aria-hidden="true"><i class="at" style="left:${pos(r.event.ts)}%"></i><i class="cur" id="rpcur"></i></div></div>
+    <div class="legend">${Object.keys(RS).filter(k => used.has(k)).map(k => `<span><i class="sw r-${k}"></i>${RS[k]}</span>`).join('')}<span><i class="sw at"></i>通報時間</span></div>
+    <p class="note">右側為該時間點的延遲與丟包，取最近幾次量測，判斷標準與即時監測相同，所以會比實際狀況晚幾分鐘。先後順序只代表時間，不代表因果。</p>`;
+  moveReplay(Math.round((r.event.ts - r.from) / r.step));
+}
+function moveReplay(i) {
+  repAt = Math.max(0, Math.min(rep.n - 1, i));
+  $('#rpr').value = repAt; $('#rpr').setAttribute('aria-valuetext', hm(repTime(repAt))); $('#rptime').textContent = hm(repTime(repAt)); $('#rpcur').style.left = `${repAt / (rep.n - 1) * 100}%`;
+  rep.lanes.forEach((l, k) => { const c = l.cells[repAt], e = $('#rv' + k); e.className = 'num v-' + c.s; e.innerHTML = c.s === 'none' ? '—' : c.s === 'down' && c.ms == null ? '連不上' : `${c.ms == null ? '—' : ms(c.ms)}${c.loss >= .05 ? `<br><small>丟包 ${Math.round(c.loss * 100)}%</small>` : ''}`; });
+}
+$('#rpbody').addEventListener('input', e => { if (e.target.id === 'rpr') { stopReplay(); moveReplay(+e.target.value); } });
+$('#rpbody').addEventListener('click', e => {
+  const l = e.target.closest('.rpl');
+  if (l) { stopReplay(); const b = l.getBoundingClientRect(); return moveReplay(Math.round((e.clientX - b.left) / b.width * (rep.n - 1))); }
+  if (e.target.id !== 'rpgo') return;
+  if (repTimer) return stopReplay();
+  if (repAt >= rep.n - 1) moveReplay(0);
+  e.target.textContent = '暫停';
+  repTimer = setInterval(() => { if (!rep || page() !== 'events') return stopReplay(); moveReplay(repAt + 1); if (repAt >= rep.n - 1) stopReplay(); }, 100);
+});
+$('#rpbody').addEventListener('pointerover', e => { const m = rep?.marks.find(x => x.id === +e.target.closest('[data-m]')?.dataset.m); m ? showTip(e, `${when(m.ts)}<br><strong>${esc(m.title)}</strong>`) : hideTip(); });
+$('#rpbody').addEventListener('pointermove', e => {
+  const l = e.target.closest('.rpl'); if (!l || !rep) return;
+  const b = l.getBoundingClientRect(), i = Math.max(0, Math.min(rep.n - 1, Math.round((e.clientX - b.left) / b.width * (rep.n - 1)))), x = rep.lanes[l.dataset.l], c = x.cells[i];
+  showTip(e, `${hm(repTime(i))}　${esc(x.name)}<br><strong>${RS[c.s]}</strong>${c.ms == null ? '' : `　${ms(c.ms)}`}${c.loss ? `　丟包 ${Math.round(c.loss * 100)}%` : ''}${x.base == null ? '' : `<br>平時約 ${ms(x.base)}`}`);
+});
+$('#rpbody').addEventListener('pointerleave', hideTip);
 
 // ---------- 延遲圖 ----------
 function renderRegions() {

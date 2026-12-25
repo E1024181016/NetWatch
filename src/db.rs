@@ -54,10 +54,10 @@ impl Db {
         self.all("SELECT ok, total, ms, fresh, hijack, failed, bogus FROM dns WHERE resolver=? AND ts>? ORDER BY ts DESC LIMIT 5", params![self.key(id), since], |r| Ok(DnsRow { ok: r.get(0)?, total: r.get(1)?, ms: r.get(2)?, fresh_ms: r.get(3)?, hijack: r.get(4)?, failed: l(r.get(5)?), bogus: l(r.get(6)?) }))
     }
     pub fn recent_svc(&self, id: &str, since: i64) -> Vec<SvcRow> { self.all("SELECT ts, status, err, total, dns, tcp, tls, ttfb FROM svc WHERE id=? AND ts>? ORDER BY ts DESC LIMIT 10", params![self.key(id), since], |r| Ok(SvcRow { ts: r.get(0)?, status: r.get(1)?, err: r.get(2)?, total: r.get(3)?, dns: r.get(4)?, tcp: r.get(5)?, tls: r.get(6)?, ttfb: r.get(7)? })) }
-    /// 最近 7 天的中位數，不含最近 5 分鐘
-    fn baseline(&self, table: &str, col: &str, key: &str, id: &str) -> Baseline {
+    /// 到 to 為止 7 天的中位數
+    fn baseline(&self, table: &str, col: &str, key: &str, id: &str, to: i64) -> Baseline {
         let id = &self.key(id);
-        let (from, to) = (now() - 7 * DAY, now() - 300_000);
+        let from = to - 7 * DAY;
         let w = format!("FROM {table} WHERE {key}=?1 AND ts>?2 AND ts<?3 AND {col} IS NOT NULL");
         let c = lock(&self.0);
         warn((|| {
@@ -66,12 +66,22 @@ impl Db {
             Ok(Baseline { n, value, loss: 0.0 })
         })())
     }
-    pub fn probe_baseline(&self, id: &str) -> Baseline {
-        let loss: Vec<Option<f64>> = self.all("SELECT 1.0*SUM(lost)/SUM(sent) FROM probe WHERE target=? AND ts>? AND ts<?", params![self.key(id), now() - 7 * DAY, now() - 300_000], |r| r.get(0));
-        Baseline { loss: loss.first().copied().flatten().unwrap_or(0.0), ..self.baseline("probe", "rtt", "target", id) }
+    /// 不含最近 5 分鐘，避免把剛發生的異常算進平時值
+    pub fn probe_baseline(&self, id: &str) -> Baseline { self.probe_baseline_at(id, now() - 300_000) }
+    pub fn probe_baseline_at(&self, id: &str, to: i64) -> Baseline {
+        let loss: Vec<Option<f64>> = self.all("SELECT 1.0*SUM(lost)/SUM(sent) FROM probe WHERE target=? AND ts>? AND ts<?", params![self.key(id), to - 7 * DAY, to], |r| r.get(0));
+        Baseline { loss: loss.first().copied().flatten().unwrap_or(0.0), ..self.baseline("probe", "rtt", "target", id, to) }
     }
-    pub fn dns_baseline(&self, id: &str) -> Baseline { self.baseline("dns", "ms", "resolver", id) }
-    pub fn svc_baseline(&self, id: &str) -> Baseline { self.baseline("svc", "total", "id", id) }
+    pub fn dns_baseline(&self, id: &str) -> Baseline { self.dns_baseline_at(id, now() - 300_000) }
+    pub fn dns_baseline_at(&self, id: &str, to: i64) -> Baseline { self.baseline("dns", "ms", "resolver", id, to) }
+    pub fn svc_baseline(&self, id: &str) -> Baseline { self.baseline("svc", "total", "id", id, now() - 300_000) }
+    /// 一段時間內的紀錄，由舊到新
+    pub fn probe_span(&self, id: &str, from: i64, to: i64) -> Vec<(i64, Probe)> { self.all("SELECT ts, rtt, sent, lost FROM probe WHERE target=? AND ts>=? AND ts<=? ORDER BY ts", params![self.key(id), from, to], |r| Ok((r.get(0)?, Probe { rtt: r.get(1)?, sent: r.get(2)?, lost: r.get(3)? }))) }
+    pub fn dns_span(&self, id: &str, from: i64, to: i64) -> Vec<(i64, DnsRow)> {
+        let l = |s: String| serde_json::from_str(&s).unwrap_or_default();
+        self.all("SELECT ts, ok, total, ms, fresh, hijack, failed, bogus FROM dns WHERE resolver=? AND ts>=? AND ts<=? ORDER BY ts", params![self.key(id), from, to], |r| Ok((r.get(0)?, DnsRow { ok: r.get(1)?, total: r.get(2)?, ms: r.get(3)?, fresh_ms: r.get(4)?, hijack: r.get(5)?, failed: l(r.get(6)?), bogus: l(r.get(7)?) })))
+    }
+    pub fn svc_span(&self, id: &str, from: i64, to: i64) -> Vec<(i64, SvcRow)> { self.all("SELECT ts, status, err, total FROM svc WHERE id=? AND ts>=? AND ts<=? ORDER BY ts", params![self.key(id), from, to], |r| { let ts = r.get(0)?; Ok((ts, SvcRow { ts, status: r.get(1)?, err: r.get(2)?, total: r.get(3)?, ..Default::default() })) }) }
     pub fn svc_bins(&self, id: &str, since: i64, size: i64, n: usize) -> Vec<Option<f64>> {
         let mut a = vec![None; n];
         for (b, bad) in self.all("SELECT (ts-?1)/?2 AS b, AVG(err IS NOT NULL) FROM svc WHERE id=?3 AND ts>?1 GROUP BY b", params![since, size, self.key(id)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) { if let Some(x) = a.get_mut(b as usize) { *x = Some((bad * 100.0).round() / 100.0); } }
@@ -85,7 +95,12 @@ impl Db {
     /// 刪除一個目標在各個網路的量測紀錄；代號為隨機產生，不會與其他目標同尾
     pub fn forget(&self, id: &str) { self.run("DELETE FROM probe WHERE substr(target, -length(?1))=?1", [id]); }
     pub fn event(&self, level: &str, title: &str, detail: &str) { self.run("INSERT INTO events(ts,level,title,detail) VALUES(?,?,?,?)", params![now(), level, title, detail]); }
-    pub fn events(&self, n: i64) -> Vec<Value> { self.all("SELECT id, ts, level, title, detail FROM events ORDER BY id DESC LIMIT ?", [n], |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "ts": r.get::<_, i64>(1)?, "level": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "detail": r.get::<_, Option<String>>(4)?.unwrap_or_default() }))) }
+    fn event_rows(&self, rest: &str, p: impl rusqlite::Params) -> Vec<Value> { self.all(&format!("SELECT id, ts, level, title, detail FROM events {rest}"), p, |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "ts": r.get::<_, i64>(1)?, "level": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "detail": r.get::<_, Option<String>>(4)?.unwrap_or_default() }))) }
+    pub fn events(&self, n: i64) -> Vec<Value> { self.events_before(i64::MAX, n) }
+    pub fn events_before(&self, id: i64, n: i64) -> Vec<Value> { self.event_rows("WHERE id<? ORDER BY id DESC LIMIT ?", [id, n]) }
+    pub fn events_after(&self, id: i64, n: i64) -> Vec<Value> { self.event_rows("WHERE id>? ORDER BY id LIMIT ?", [id, n]) }
+    pub fn events_between(&self, from: i64, to: i64) -> Vec<Value> { self.event_rows("WHERE ts>=? AND ts<=? ORDER BY id", [from, to]) }
+    pub fn event_by_id(&self, id: i64) -> Option<Value> { self.event_rows("WHERE id=?", [id]).pop() }
     pub fn get<T: DeserializeOwned>(&self, k: &str) -> Option<(T, i64)> {
         let (s, ts) = self.all("SELECT value, ts FROM kv WHERE key=?", [k], |r| Ok((r.get::<_, String>(0)?, r.get(1)?))).pop()?;
         serde_json::from_str(&s).map_err(|e| crate::log!("略過無法讀取的紀錄 {k}：{e}")).ok().map(|v| (v, ts))

@@ -66,7 +66,7 @@ impl Drop for Free<'_> { fn drop(&mut self) { self.0.quiet.store(false, SeqCst);
 impl Engine {
     // ---------- 自訂目標 ----------
     pub(super) fn mine(&self) -> Arc<Vec<Mine>> { lock(&self.lab.mine).clone() }
-    fn here(&self, t: &Mine) -> bool { t.net.as_ref().is_none_or(|n| *n == self.db.net()) }
+    pub(super) fn here(&self, t: &Mine) -> bool { t.net.as_ref().is_none_or(|n| *n == self.db.net()) }
     fn mine_ip(&self, t: &Mine) -> Option<String> {
         if t.host.parse::<std::net::Ipv4Addr>().is_ok() { return Some(t.host.clone()); }
         self.target_ip(&Target { id: t.id.clone(), icon: None, name: t.name.clone(), host: t.host.clone(), port: t.port, region: String::new() })

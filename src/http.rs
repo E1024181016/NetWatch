@@ -28,6 +28,8 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
     match (post, u.path()) {
         (false, "/api/state") => json_out(200, &e.state()),
         (false, "/api/history") => json_out(200, &e.history(q("hours").and_then(|h| h.parse().ok()).unwrap_or(6))),
+        (false, "/api/events") => json_out(200, &e.events(q("before").and_then(|b| b.parse().ok()).unwrap_or(i64::MAX))),
+        (false, "/api/replay") => q("id").and_then(|i| e.replay(i.parse().ok()?)).map_or_else(|| err(404, "找不到這個事件"), |v| json_out(200, &v)),
         (false, "/api/map") => json_out(200, &e.map()),
         (true, "/api/dnscheck") => {
             let Some(d) = blocking::clean_domain(&q("domain").unwrap_or_default()) else { return err(400, "請輸入正確的網域，例如 example.com") };

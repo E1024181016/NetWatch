@@ -50,6 +50,13 @@ pub fn evaluate_dns(rows: &[DnsRow], baseline: &Baseline) -> DnsEval {
     out("ok", None)
 }
 
+/// 品質在門檻附近來回時，恢復後要維持一段時間才算結束，避免反覆通報；中斷等嚴重狀況則立即告知恢復
+pub const SETTLE: i64 = 30 * 60_000;
+pub fn settled(last: Option<&str>, level: &str, since: &mut Option<i64>, now: i64) -> bool {
+    if level != "good" || last != Some("warning") { *since = None; return true; }
+    now - *since.get_or_insert(now) >= SETTLE
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Verdict { pub level: &'static str, pub title: String, pub detail: String }
 pub struct Reg<'a> { pub id: &'a str, pub name: &'a str, pub domestic: bool, pub state: &'a str }
@@ -137,6 +144,14 @@ mod tests {
         assert_eq!(s(DnsRow { hijack: true, ..ok.clone() }, &none), "degraded");
         assert_eq!(s(DnsRow { bogus: vec!["a.com".into()], ..ok.clone() }, &none), "degraded");
         assert_eq!(s(DnsRow { ms: Some(200.), ..ok }, &b), "degraded");
+    }
+    #[test]
+    fn settling() {
+        let mut s = None;
+        let w = Some("warning");
+        assert!(!settled(w, "good", &mut s, 0) && !settled(w, "good", &mut s, SETTLE - 1) && settled(w, "warning", &mut s, SETTLE));
+        assert!(!settled(w, "good", &mut s, SETTLE + 5) && settled(w, "good", &mut s, SETTLE * 2 + 5));
+        assert!(settled(Some("critical"), "good", &mut s, 0) && settled(None, "good", &mut s, 0));
     }
     #[test]
     fn overall() {

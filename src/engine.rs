@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 mod lab;
+mod replay;
 
 
 pub enum Note { Event { level: String, title: String, detail: String }, Status { level: String, title: String },
@@ -35,7 +36,7 @@ struct Last { level: Option<String>, title: Option<String> }
 struct Mem {
     ips: BTreeMap<String, String>, resolved: HashMap<String, i64>, auth: HashMap<String, String>,
     base: HashMap<String, Baseline>, dns_base: HashMap<String, Baseline>,
-    gateway: (Option<String>, Option<bool>), src: HashMap<&'static str, Src>, state: Value, last: Last, pending: Option<String>,
+    gateway: (Option<String>, Option<bool>), src: HashMap<&'static str, Src>, state: Value, last: Last, pending: Option<String>, good_since: Option<i64>,
     routes: BTreeMap<String, RouteRec>, hops: BTreeMap<String, HopInfo>, dns_paths: BTreeMap<String, DnsRec>,
     official: BTreeMap<String, Notice>, svc_alerts: BTreeMap<String, String>, svc_view: Vec<Value>, local_fault: bool,
     blocks: BTreeMap<String, Block>, block_view: Value, usage: Option<Usage>, rates: VecDeque<[f64; 2]>,
@@ -292,14 +293,19 @@ impl Engine {
 
         // 連續兩次相同結論才記為事件，過濾瞬間抖動
         if v.level == "learning" || !os::online() { return; }
+        let mut since = m.good_since;
+        let settled = an::settled(m.last.level.as_deref(), v.level, &mut since, now());
+        m.good_since = since;
+        if !settled { m.pending = Some(v.title); return; }
         if m.last.title.as_ref() == Some(&v.title) { m.pending = None; return; }
         if m.pending.as_ref() != Some(&v.title) { m.pending = Some(v.title); return; }
         let tell = m.last.level.is_some() || rank(v.level) > 0;
+        let after = m.last.level.as_deref() == Some("warning") && v.level == "good";
         m.last = Last { level: Some(v.level.into()), title: Some(v.title.clone()) };
         m.pending = None;
         self.db.set("last", &m.last);
         drop(m);
-        if tell { self.emit(v.level, &v.title, &v.detail); }
+        if tell { self.emit(v.level, &v.title, &if after { format!("已連續 {} 分鐘正常。{}", an::SETTLE / 60_000, v.detail) } else { v.detail }); }
     }
 
     // ---------- 路由 ----------
