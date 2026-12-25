@@ -3,6 +3,7 @@
 mod analyze;
 mod blocking;
 mod checkup;
+mod cloud;
 mod config;
 mod db;
 mod dnsbest;
