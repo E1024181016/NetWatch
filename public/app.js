@@ -39,7 +39,7 @@ async function loadState() {
   const up = state.update, nv = $('#newver'); nv.hidden = !up; if (up) { nv.textContent = up.progress?.step ? '更新中' : `更新 ${up.version}`; nv.title = '有新版本'; } renderUpdate();
   const m = state.mobile;
   document.querySelectorAll('[data-pc]').forEach(x => x.textContent = PC());
-  $('#bgpanel').hidden = !m; if (m) { $('#bg').setAttribute('aria-pressed', m.background); $('#bg').textContent = m.background ? '已開啟' : '已關閉'; }
+  $('#labtabs [data-b=apps]').hidden = !!m; $('#bgpanel').hidden = !m; if (m) { $('#bg').setAttribute('aria-pressed', m.background); $('#bg').textContent = m.background ? '已開啟' : '已關閉'; }
   $('#meta').textContent = `${m ? `${m.net ?? '沒有網路'}　` : ''}${m && state.gateway?.ok !== false ? '' : `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　`}更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
   renderFaults(); renderSpecs(); renderDnsMap(); renderRoutes(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderMine(); renderRegions(); paintCables();
 }
@@ -168,7 +168,7 @@ function showPage() {
   for (const el of document.querySelectorAll('[data-page]')) el.hidden = el.dataset.page !== p;
   for (const a of document.querySelectorAll('#nav a')) a.hash === '#' + p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   scrollTo(0, 0); if (state) renderNav();
-  if (p === 'stats') loadStats(); if (p === 'lab') loadLab(); if (p === 'settings') loadSettings();
+  if (p === 'stats') loadStats(); if (p === 'lab') { loadLab(); loadApps(); } if (p === 'settings') loadSettings();
   p === 'settings' ? $('#cog').setAttribute('aria-current', 'page') : $('#cog').removeAttribute('aria-current');
 }
 addEventListener('hashchange', showPage);
@@ -728,11 +728,33 @@ async function loadLab() {
   try { lab = await api('/api/lab'); renderLab(); } catch { /* 狀態區會顯示離線 */ }
   if (page() === 'lab' && lab?.running) labTimer = setTimeout(loadLab, 400);
 }
-let labTab = ['use', 'net'].find(x => x === localStorage.getItem('labtab')) ?? 'line', gameId = localStorage.getItem('game') ?? 'steam';
+let labTab = ['use', 'net', 'apps'].find(x => x === localStorage.getItem('labtab')) ?? 'line', gameId = localStorage.getItem('game') ?? 'steam';
 function showLab() {
   for (const b of $('#labtabs').children) b.setAttribute('aria-pressed', b.dataset.b === labTab);
   for (const s of document.querySelectorAll('[data-lab]')) s.hidden = s.dataset.lab !== labTab;
+  loadApps();
 }
+// ---------- 程式連線 ----------
+let apps = null, appTimer = null, appHtml = '', appAll = new Set();
+const appsOn = () => page() === 'lab' && labTab === 'apps';
+async function loadApps() {
+  clearTimeout(appTimer); if (!appsOn()) return;
+  if (!document.hidden) try { apps = await api('/api/programs'); renderApps(); } catch (x) { $('#appsum').textContent = x.message; }
+  clearTimeout(appTimer); if (appsOn()) appTimer = setTimeout(loadApps, apps?.programs.some(p => p.items.some(i => i.wait)) ? 1000 : 3000);
+}
+function renderApps() {
+  if (!apps) return;
+  const q = $('#appq').value.trim().toLowerCase(), lan = $('#applan').checked, has = (...xs) => xs.some(x => x?.toLowerCase().includes(q));
+  const xs = apps.programs.map(p => ({ ...p, items: p.items.filter(i => (lan || !i.lan) && (!q || has(p.name, i.ip, i.org, i.host, i.place))) })).filter(p => p.items.length);
+  $('#appsum').textContent = `${xs.length} 個程式，連到 ${new Set(xs.flatMap(p => p.items.map(i => i.ip))).size} 個位址`;
+  const row = i => `<li><span>${i.trace ? `<button class="lnk" data-ip="${esc(i.ip)}" title="在地球上追蹤路徑">${esc(i.ip)}</button>` : `<span title="路徑追蹤只支援 IPv4">${esc(i.ip)}</span>`}<span class="muted">:${i.port}</span></span><span class="who">${i.lan ? '<span class="muted">區域網路</span>' : i.wait ? '<span class="muted">查詢業者中</span>' : `${i.icon ? logo({ icon: i.icon, name: i.org }) : ''}<span>${esc(i.org ?? '業者不明')}${i.place ? `<span class="muted">　${esc(i.place)}</span>` : ''}${i.host ? `<br><span class="muted host">${esc(i.host)}</span>` : ''}</span>`}</span><span class="muted num">${i.open ? `${i.open} 條` : '連線中'}</span></li>`;
+  const html = xs.map(p => { const all = q || appAll.has(p.name), list = all ? p.items : p.items.slice(0, 5); return `<div class="app"><h3>${esc(p.name)}<span class="muted">${p.pids > 1 ? `${p.pids} 個程序，` : ''}${p.items.length} 個位址</span></h3><ul>${list.map(row).join('')}</ul>${p.items.length > 5 && !q ? `<button class="lnk" data-more="${esc(p.name)}">${all ? '收起' : `顯示其餘 ${p.items.length - 5} 個`}</button>` : ''}</div>`; }).join('') || `<p class="note">${q ? '沒有符合的連線。' : '目前沒有對外連線。'}</p>`;
+  if (html === appHtml) return;
+  const f = document.activeElement?.dataset, key = f?.ip ? `[data-ip="${f.ip}"]` : f?.more ? `[data-more="${CSS.escape(f.more)}"]` : null;
+  $('#apps').innerHTML = appHtml = html; if (key) $('#apps').querySelector(key)?.focus({ preventScroll: true });
+}
+$('#appq').addEventListener('input', renderApps); $('#applan').addEventListener('change', renderApps);
+$('#apps').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.ip) return openService('ip:' + b.dataset.ip); const n = b.dataset.more; appAll.has(n) ? appAll.delete(n) : appAll.add(n); renderApps(); });
 $('#labtabs').addEventListener('click', e => { const b = e.target.closest('[data-b]'); if (!b) return; localStorage.setItem('labtab', labTab = b.dataset.b); showLab(); });
 showLab();
 const OUT = { checkup: '#chk', speed: '#spd', webpage: '#pg', game: '#gm', dnsbest: '#db', ipv6: '#v6' };

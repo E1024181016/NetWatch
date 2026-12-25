@@ -15,6 +15,7 @@ fn route(e: &Arc<Engine>, r: &Request, guard: bool) -> Reply {
     if !post && *r.method() != Method::Get { return err(405, "method"); }
     // 開放區網查看時，設定仍只能在這台電腦上修改
     if post && r.url().starts_with("/api/settings") && !r.remote_addr().is_some_and(|a| a.ip().is_loopback()) { return err(403, "只能在執行 NetWatch 的電腦上修改設定"); }
+    if r.url().starts_with("/api/programs") && !r.remote_addr().is_some_and(|a| a.ip().is_loopback()) { return err(403, "只能在執行 NetWatch 的電腦上查看程式連線"); }
     handle(e, post, r.url())
 }
 /// 回傳實際使用的連接埠。設定的連接埠被占用時，fallback 允許改用系統指定的

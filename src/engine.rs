@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex};
 mod lab;
 mod replay;
 mod reroute;
+#[cfg(not(target_os = "android"))]
+mod programs;
 
 pub enum Note { Event { level: String, title: String, detail: String }, Status { level: String, title: String },
     /// 有新版本；只通知一次
@@ -57,6 +59,8 @@ pub struct Engine {
     m: Mutex<Mem>, notify: Box<dyn Fn(Note) + Send + Sync>,
     svc_want: Mutex<String>, svc_run: Mutex<()>, svc_cache: Mutex<HashMap<String, Value>>,
     lab: lab::Lab,
+    #[cfg(not(target_os = "android"))]
+    peers: programs::Peers,
 }
 
 fn logo(id: Option<&str>) -> Option<&str> { id.filter(|i| crate::http::has_icon(i)) }
@@ -98,7 +102,7 @@ impl Engine {
         let targets = cfg.regions.iter().flat_map(|r| r.targets.clone()).collect();
         let lab = lab::Lab::load(&db);
         let set = Mutex::new(Arc::new(db.get("settings").map(|x| x.0).unwrap_or_default()));
-        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, set, lab, db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
+        Arc::new(Engine { desk: Default::default(), mini_on: Default::default(), cfg, set, lab, #[cfg(not(target_os = "android"))] peers: Default::default(), db, targets, resolvers, checkers, m: Mutex::new(m), notify: Box::new(notify), svc_want: Default::default(), svc_run: Default::default(), svc_cache: Default::default() })
     }
 
     pub fn start(self: &Arc<Self>) {

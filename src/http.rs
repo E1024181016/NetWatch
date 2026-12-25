@@ -32,6 +32,8 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
         (false, "/api/events") => json_out(200, &e.events(q("before").and_then(|b| b.parse().ok()).unwrap_or(i64::MAX))),
         (false, "/api/replay") => q("id").and_then(|i| e.replay(i.parse().ok()?)).map_or_else(|| err(404, "找不到這個事件"), |v| json_out(200, &v)),
         (false, "/api/routechange") => q("id").and_then(|i| e.route_change(&i, q("at")?.parse().ok()?)).map_or_else(|| err(404, "找不到這次路由改變的紀錄"), |v| json_out(200, &v)),
+        #[cfg(not(target_os = "android"))]
+        (false, "/api/programs") => json_out(200, &e.programs()),
         (false, "/api/settings") => json_out(200, &e.settings()),
         (true, "/api/settings") => e.change(&q("key").unwrap_or_default(), &q("value").unwrap_or_default()).map_or_else(|x| err(400, x), |v| json_out(200, &v)),
         (true, "/api/settings/test") => {
