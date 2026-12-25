@@ -58,6 +58,7 @@ fn st<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 fn mobile() -> Value { json!({ "net": os::net().map(|n| n.name), "metered": os::metered(), "background": os::BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) }) }
 #[cfg(not(target_os = "android"))]
 fn mobile() -> Value { Value::Null }
+fn capacity(id: &str) -> Value { json!(get(T::CAPACITY, id).map(|(t, more, old, src)| json!({ "tbps": t, "more": more, "old": old, "src": src }))) }
 const SOURCES: [&str; 6] = ["cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
 /// 地圖已移除的舊海纜
 const APCN2: [&str; 5] = ["jp", "kr", "cn", "hk", "sg"];
@@ -526,7 +527,7 @@ impl Engine {
         }).collect();
         let cables: Vec<_> = Self::data(&m, "cables").iter().flat_map(|d| arr(&d["cables"])).filter(|c| c["tw"] == true).map(|c| {
             let mut x: serde_json::Map<String, Value> = c.as_object().into_iter().flatten().filter(|(k, _)| *k != "lines").map(|(k, v)| (k.clone(), v.clone())).collect();
-            x.insert("cap".into(), json!(get(T::CAPACITY, st(c, "id")).map(|(t, more, old, src)| json!({ "tbps": t, "more": more, "old": old, "src": src }))));
+            x.insert("cap".into(), capacity(st(c, "id")));
             Value::Object(x)
         }).collect();
         let tpix = m.src.get("tpix");

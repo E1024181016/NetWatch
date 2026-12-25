@@ -120,6 +120,49 @@ pub fn fetch_cables() -> Res {
     Ok(json!({ "cables": cables.into_iter().map(|x| x.1).collect::<Vec<_>>(), "landings": landings }))
 }
 
+/// 可選擇的國家代號，與資料來源的網址相同；由長到短排列，登陸站代號以國家代號結尾
+fn countries() -> &'static [String] {
+    static C: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let v: Value = serde_json::from_str(include_str!("../public/countries.json")).unwrap_or_default();
+        let mut l: Vec<String> = arr(&v).iter().flat_map(|g| arr(&g[1])).filter_map(|c| Some(c[0].as_str()?.to_string())).collect();
+        l.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        l
+    });
+    &C
+}
+pub fn is_country(s: &str) -> bool { countries().iter().any(|c| c == s) }
+pub fn country_of(point: &str) -> Option<&'static str> { countries().iter().find(|c| point.strip_suffix(c.as_str()).is_some_and(|x| x.is_empty() || x.ends_with('-'))).map(String::as_str) }
+/// 所有登陸站：代號對應〔名稱、經度、緯度〕
+pub fn fetch_landings() -> Res {
+    let j = get_json(&format!("{MAP}landing-point/landing-point-geo.json"), 60)?;
+    let m: Map<String, Value> = arr(&j["features"]).iter().map(|f| (st(&f["properties"], "id").to_string(), json!([f["properties"]["name"], f["geometry"]["coordinates"][0], f["geometry"]["coordinates"][1]]))).collect();
+    if m.is_empty() { Err("格式已變更".into()) } else { Ok(Value::Object(m)) }
+}
+/// 一個國家的海纜；to 為連到的其他國家，沒有時是國內海纜
+pub fn parse_country(slug: &str, j: &Value, lands: &Value) -> Res {
+    let list = j["cables"].as_array().ok_or("格式已變更")?;
+    let mut seen = std::collections::BTreeSet::new();
+    let cables: Vec<Value> = list.iter().map(|c| {
+        let points: Vec<&str> = arr(&c["landing_points"]).iter().filter_map(Value::as_str).collect();
+        let mut to = vec![];
+        for p in &points { if let Some(x) = country_of(p) && x != slug && !to.contains(&x) { to.push(x); } }
+        seen.extend(points);
+        json!({ "id": c["id"], "name": c["name"], "planned": c["is_planned"], "rfs": c["rfs_year"], "to": to })
+    }).collect();
+    let landings: Vec<Value> = seen.into_iter().filter_map(|p| { let l = lands.get(p)?; Some(json!({ "name": l[0], "at": [l[1], l[2]], "own": country_of(p) == Some(slug) })) }).collect();
+    Ok(json!({ "country": slug, "cables": cables, "landings": landings }))
+}
+pub fn fetch_country(slug: &str, lands: &Value) -> Res {
+    parse_country(slug, &get_json(&format!("{MAP}country/{slug}.json"), 30)?, lands)
+}
+/// 長度只在各海纜自己的頁面，分批查詢以免太密集
+pub fn fill_lengths(v: &mut Value) {
+    let ids: Vec<String> = arr(&v["cables"]).iter().map(|c| st(c, "id").to_string()).collect();
+    let len: Vec<Value> = ids.chunks(8).flat_map(|b| par(b, |id| get_json(&format!("{MAP}cable/{id}.json"), 15).map_or(Value::Null, |j| j["length"].clone()))).collect();
+    for (c, l) in v["cables"].as_array_mut().into_iter().flatten().zip(len) { c["length"] = l; }
+    v["full"] = json!(true);
+}
+
 pub fn fetch_ioda() -> Res { let t = now() / 1000; parse_ioda(&get_json(&format!("{IODA}?from={}&until={t}", t - 86400), 30)?) }
 pub fn parse_ioda(j: &Value) -> Res {
     let groups = j["data"].as_array().ok_or("格式已變更")?;
@@ -199,6 +242,17 @@ mod tests {
     fn ioda() {
         let x = &parse_ioda(&json!({"data": [[{"datasource": "bgp", "from": 0, "step": 300, "values": [100, 100, 100, 70, null]}]]})).unwrap()[0];
         assert_eq!((x["value"].as_f64(), x["at"].as_i64(), st(x, "state")), (Some(70.), Some(900000), "down"));
+    }
+    #[test]
+    fn country() {
+        assert_eq!([country_of("lake-ci-taiwan"), country_of("magens-bay-virgin-islands-virgin-islands-u-s-"), country_of("bissau-guinea-bissau"), country_of("x-equatorial-guinea"), country_of("nowhere")],
+            [Some("taiwan"), Some("virgin-islands-u-s-"), Some("guinea-bissau"), Some("equatorial-guinea"), None]);
+        assert!(is_country("japan") && !is_country("../japan") && !is_country(""));
+        let lands = json!({ "a-japan": ["A, Japan", 140.0, 35.0], "b-guam": ["B, Guam", 144.0, 13.0] });
+        let v = parse_country("japan", &json!({ "cables": [{ "id": "x", "name": "X", "is_planned": false, "rfs_year": 2020, "landing_points": ["a-japan", "b-guam", "c-guam"] }, { "id": "y", "name": "Y", "landing_points": ["a-japan"] }] }), &lands).unwrap();
+        assert_eq!((&v["cables"][0]["to"], &v["cables"][1]["to"]), (&json!(["guam"]), &json!([])));
+        assert_eq!(v["landings"], json!([{ "name": "A, Japan", "at": [140.0, 35.0], "own": true }, { "name": "B, Guam", "at": [144.0, 13.0], "own": false }]));
+        assert!(parse_country("japan", &json!({}), &lands).is_err());
     }
     #[test]
     fn landings() {

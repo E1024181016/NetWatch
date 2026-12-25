@@ -37,13 +37,9 @@ export class Globe {
     this.cv = canvas; this.cx = canvas.getContext('2d'); this.layer = document.createElement('canvas'); this.onHover = onHover;
     this.land = land.map(r => { const p = dense(r, 5); return geo(p.map(vec)); });
     this.cables = cables.map(c => ({ ...c, v: c.lines.filter(l => l.length > 1).map(l => geo(dense(l, 1.5).map(vec))) }));
-    this.landings = landings.map(l => ({ name: l.name, v: vec(l.at) }));
-    this.mine = this.cables.filter(c => c.tw);
-    this.flow = this.mine.filter(c => !c.planned).flatMap(c => c.v.map(({ line }) => {
-      const len = [0]; for (let i = 1; i < line.length; i++) len.push(len[i - 1] + Math.hypot(...line[i].map((x, k) => x - line[i - 1][k])) / D);
-      return { c, line, len, total: len.at(-1), seed: Math.random() };
-    })).filter(f => f.total > .4);
+    this.home = { ids: new Set(this.cables.filter(c => c.tw).map(c => c.id)), landings };
     this.faults = []; this.nodes = []; this.status = {}; this.hot = null; this.dirty = true;
+    this.choose(null);
     [this.lon, this.lat, this.z] = VIEWS.asia;
     this.still = { matches: !motion };
     this.w = this.h = 0; this.slots = new Map(); this.widths = new Map(); this.sort();
@@ -62,6 +58,24 @@ export class Globe {
   sort() {
     const rank = { plan: 0, ok: 1, partial: 2, cut: 3 };
     this.order = [...this.mine].sort((a, b) => rank[this.status[a.id] ?? 'ok'] - rank[this.status[b.id] ?? 'ok']);
+  }
+  /** 突顯哪些海纜與登陸站：{ids, landings}，null 為台灣 */
+  choose(set) {
+    const { ids, landings } = set ?? this.home;
+    this.landings = landings.map(l => ({ name: l.name, v: vec(l.at) }));
+    this.mine = this.cables.filter(c => ids.has(c.id)); this.others = this.cables.filter(c => !ids.has(c.id));
+    this.flow = this.mine.flatMap(c => c.v.map(({ line }) => {
+      const len = [0]; for (let i = 1; i < line.length; i++) len.push(len[i - 1] + Math.hypot(...line[i].map((x, k) => x - line[i - 1][k])) / D);
+      return { c, line, len, total: len.at(-1), seed: Math.random() };
+    })).filter(f => f.total > .4);
+    this.hot = null; this.pxView = null; this.sort(); this.dirty = true;
+  }
+  /** 飛到能看見這些地點的位置 */
+  frameOn(points) {
+    const V = points.map(vec), c = V.reduce((s, v) => s.map((x, d) => x + v[d]), [0, 0, 0]), m = Math.hypot(...c) || 1;
+    // 本土以外的零星島嶼不應把畫面拉太遠，取九成的範圍
+    const far = V.map(v => Math.acos(Math.max(-1, Math.min(1, (v[0] * c[0] + v[1] * c[1] + v[2] * c[2]) / m)))).sort((a, b) => a - b), r = Math.max(.06, far[Math.floor((far.length - 1) * .9)]);
+    this.goto([Math.atan2(c[1], c[0]) / D, Math.asin(c[2] / m) / D, Math.max(.55, Math.min(5, .3 / Math.sin(Math.min(1.5, r))))]);
   }
   /** 是否顯示海纜；看 DNS 時整層關閉，兩種畫面不混在一起 */
   showCables(on) { if (this.bare === !on) return; this.bare = !on; this.hot = null; this.dirty = true; }
@@ -260,7 +274,7 @@ export class Globe {
     if (this.bare) return this.labels(g);
     if (this.holo && !this.route) { this.cutPath = new Path2D(); for (const c of this.order) if (this.status[c.id] === 'cut' && (!this.focus || c.id === this.focus)) for (const l of c.v) this.path(this.cutPath, l); }
     g.strokeStyle = C.other; g.lineWidth = .8; g.beginPath();
-    for (const c of this.cables) if (!c.tw) for (const l of c.v) this.path(g, l);
+    for (const c of this.others) for (const l of c.v) this.path(g, l);
     g.stroke();
     g.lineJoin = 'round';
     for (const c of this.order) {
@@ -339,7 +353,7 @@ export class Globe {
     this.glide(dt);
     if (this.anim) {
       const a = this.anim, k = Math.min(1, (t - a.t0) / 1100), s = k < 0 ? 0 : k * k * (3 - 2 * k);
-      this.lon = a.from[0] + a.d * s; this.lat = a.from[1] + (a.to[1] - a.from[1]) * s; this.z = a.from[2] * (a.to[2] / a.from[2]) ** s;
+      this.lon = ((a.from[0] + a.d * s + 540) % 360) - 180; this.lat = a.from[1] + (a.to[1] - a.from[1]) * s; this.z = a.from[2] * (a.to[2] / a.from[2]) ** s;
       this.dirty = true; if (k >= 1) this.anim = null;
     }
     const moved = this.dirty; if (moved) { this.dirty = false; this.drawStatic(); }

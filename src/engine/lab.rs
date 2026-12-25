@@ -22,6 +22,9 @@ pub struct Lab {
     pub quiet: AtomicBool,
     running: AtomicBool, cancel: AtomicBool,
     check: Mutex<Value>, speed: Mutex<Value>,
+    /// 同時選多個國家時依序查詢
+    country: Mutex<()>,
+    filling: Mutex<HashSet<String>>,
     stats: Mutex<Option<(i64, i64, String, Arc<Value>)>>,
 }
 impl Lab {
@@ -169,9 +172,41 @@ impl Engine {
         v
     }
 
+    // ---------- 各國海纜 ----------
+    /// 選到哪個國家才查詢，保留 7 天；更新失敗時沿用舊資料。全長要逐條查，先回傳清單再於背景補上
+    pub fn country(self: &Arc<Self>, slug: &str) -> Result<Value, String> {
+        if !sources::is_country(slug) { return Err("沒有這個國家的資料".into()); }
+        let key = format!("cables:{slug}");
+        let fresh = |k: &str, days: i64| self.db.get::<Value>(k).filter(|x| now() - x.1 < days * DAY).map(|x| x.0);
+        let v = if let Some(v) = fresh(&key, 7) { v } else {
+            let _one = lock(&self.lab.country);
+            if let Some(v) = fresh(&key, 7) { v } else {
+                let got = (|| {
+                    let lands = match fresh("landings", 30) { Some(l) => l, None => { let l = sources::fetch_landings()?; self.db.set("landings", &l); l } };
+                    sources::fetch_country(slug, &lands)
+                })();
+                match got { Ok(v) => { self.db.set(&key, &v); lock(&self.lab.filling).remove(slug); v } Err(e) => { log!("{slug} 的海纜資料更新失敗：{e}"); self.db.get::<Value>(&key).map(|x| x.0).ok_or(e)? } }
+            }
+        };
+        let mut v = v;
+        // 上次在補全長時被關閉
+        if v["full"] != true && lock(&self.lab.filling).insert(slug.into()) { self.fill_country(format!("cables:{slug}"), v.clone()); }
+        for c in v["cables"].as_array_mut().into_iter().flatten() { c["cap"] = capacity(st(c, "id")); }
+        Ok(v)
+    }
+
+    fn fill_country(self: &Arc<Self>, key: String, mut v: Value) {
+        let e = self.clone();
+        std::thread::spawn(move || {
+            sources::fill_lengths(&mut v);
+            e.db.set(&key, &v);
+        });
+    }
+
     // ---------- 體檢與測速 ----------
     pub fn lab_view(&self) -> Value {
-        json!({ "running": self.lab.running.load(SeqCst), "check": *lock(&self.lab.check), "speed": *lock(&self.lab.speed), "speeds": self.db.get::<Value>("speeds").map_or(json!([]), |x| x.0), "metered": os::metered() })
+        json!({ "running": self.lab.running.load(SeqCst), "check": *lock(&self.lab.check), "speed": *lock(&self.lab.speed), "speeds": self.db.get::<Value>("speeds").map_or(json!([]), |x| x.0), "metered": os::metered(),
+            "nodes": speed::NODES.iter().map(|n| json!({ "id": n.id, "name": n.name, "org": n.org, "group": n.group, "up": n.uploads() })).collect::<Vec<_>>() })
     }
     pub fn stop_lab(&self) { self.lab.cancel.store(true, SeqCst); }
     fn begin(self: &Arc<Self>, f: impl FnOnce(&Engine) + Send + 'static) -> bool {
@@ -187,7 +222,7 @@ impl Engine {
         true
     }
     pub fn start_check(self: &Arc<Self>) -> bool { self.begin(|e| e.check()) }
-    pub fn start_speed(self: &Arc<Self>) -> bool { self.begin(|e| e.speed_test()) }
+    pub fn start_speed(self: &Arc<Self>, node: &'static speed::Node) -> bool { self.begin(move |e| e.speed_test(node)) }
     fn net_name(&self) -> Option<String> {
         #[cfg(target_os = "android")] { os::net().map(|n| n.name) }
         #[cfg(not(target_os = "android"))] { None }
@@ -273,24 +308,28 @@ impl Engine {
         *lock(&self.lab.check) = v;
     }
 
-    fn speed_test(&self) {
+    fn speed_test(&self, node: &speed::Node) {
         let start = now();
-        let base = Mutex::new(json!({ "running": true, "at": start, "phase": "idle", "net": self.net_name() }));
+        let base = Mutex::new(json!({ "running": true, "at": start, "phase": "idle", "net": self.net_name(), "node": node.id, "noUp": !node.uploads(), "place": if node.id == "auto" { Value::Null } else { json!(format!("{}（{}）", node.name, node.org)) } }));
         let put = |k: &[(&str, Value)]| { let mut b = lock(&base); for (k, v) in k { b[*k] = v.clone(); } *lock(&self.lab.speed) = b.clone(); };
         put(&[]);
         self.lab.quiet.store(true, SeqCst);
         let r = (|| -> Result<(), String> {
-            let ip = probes::resolve_host(speed::HOST).ok_or("查不到測速服務的位址")?;
-            let site = speed::colo(&ip)?;
-            let place = site.as_deref().and_then(routes::place_of).and_then(|p| p.name()).or(site.map(|s| s.to_uppercase()));
+            let ip = probes::resolve_host(node.host).ok_or("查不到測速點的位址")?;
+            if node.id == "auto" {
+                let site = speed::colo(&ip)?;
+                put(&[("place", json!(site.as_deref().and_then(routes::place_of).and_then(|p| p.name()).or(site.map(|s| s.to_uppercase())).map(|p| format!("{p}（{}）", node.org))))]);
+            }
             let idle = checkup::tcp(&ip, 443, 10);
-            put(&[("place", json!(place)), ("idle", json!(idle.ms)), ("phase", json!("down"))]);
+            if idle.dead() { return Err("這個測速點目前連不上，請換一個".into()); }
+            put(&[("idle", json!(idle.ms)), ("phase", json!("down"))]);
             // 使用行動數據時少用一些
-            let (d, u) = if os::metered() { (40_000_000, 20_000_000) } else { (400_000_000, 200_000_000) };
+            let (d, u) = if os::metered() { (40_000_000, 20_000_000) } else if node.id == "auto" { (400_000_000, 200_000_000) } else { (250_000_000, 100_000_000) };
             let used = std::cell::Cell::new(0u64);
             for (way, key, cap) in [(speed::Way::Down, "down", d), (speed::Way::Up, "up", u)] {
+                if way == speed::Way::Up && !node.uploads() { continue; }
                 put(&[("phase", json!(key)), ("now", json!(0))]);
-                let o = speed::run(&ip, way, &speed::Limit { secs: 8.0, bytes: cap }, &self.lab.cancel, |bps, n| put(&[("now", json!(bps)), ("bytes", json!(used.get() + n))]))?;
+                let o = speed::run(node, &ip, way, &speed::Limit { secs: 8.0, bytes: cap }, &self.lab.cancel, |bps, n| put(&[("now", json!(bps)), ("bytes", json!(used.get() + n))]))?;
                 used.set(used.get() + o.bytes);
                 put(&[(key, json!(o.bps)), (if key == "down" { "downMs" } else { "upMs" }, json!(o.ms)), ("bytes", json!(used.get()))]);
             }
@@ -305,7 +344,7 @@ impl Engine {
                 l.insert(0, v.clone());
                 l.truncate(30);
                 self.db.set("speeds", &l);
-                log!("測速：下載 {}，上傳 {}", mbps(v["down"].as_f64().unwrap_or(0.0)), mbps(v["up"].as_f64().unwrap_or(0.0)));
+                log!("測速 {}：下載 {}，上傳 {}", node.id, mbps(v["down"].as_f64().unwrap_or(0.0)), v["up"].as_f64().map_or("未提供".into(), mbps));
             }
             Err(e) => v["error"] = json!(e),
         }

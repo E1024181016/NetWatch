@@ -161,7 +161,7 @@ footer{padding-bottom:32px}
 #mineform{display:flex;gap:8px;max-width:760px}#mineform #minen{flex:0 1 200px}
 #mineform button,.go{padding:7px 18px;border:1px solid var(--glow);color:var(--glow);white-space:nowrap}:is(#mineform button,.go):hover{background:rgba(76,201,255,.12)}:is(#mineform button,.go):disabled{opacity:.5;cursor:default}
 #minelist{margin-top:14px}.mt{display:flex;flex-wrap:wrap;gap:0 12px;align-items:baseline;margin:6px 0}.mt b{font-size:22px;font-variant-numeric:tabular-nums}.mt .muted{font-size:13px;overflow-wrap:anywhere}.rh{gap:10px}.rh h3{overflow-wrap:anywhere}.acts{width:max-content;max-width:100%}#minelist .acts{margin:10px 0 0}
-#statsel{font:inherit;font-size:14px;color:var(--ink);background:var(--plane);border:1px solid var(--axis);padding:5px 8px;max-width:100%}
+:is(#statsel,#area,#nation,#spdnode){font:inherit;font-size:14px;color:var(--ink);background:var(--plane);border:1px solid var(--axis);padding:5px 8px;max-width:100%}
 .heat{display:grid;grid-template-columns:44px repeat(24,minmax(0,1fr));gap:2px;margin:10px 0;align-items:center}.heat i{height:clamp(13px,1.6vw,20px)}.heat i:hover{outline:2px solid var(--glow)}.hd,.hh{font-size:12px;line-height:1;color:var(--ink2);font-variant-numeric:tabular-nums}.hh{grid-column:span 3;padding-bottom:3px}
 .h0{background:#14405f}.h1{background:#2472b0}.h2{background:#5db1f5}.h3{background:#cfe8ff}.hx{background:var(--critical)}.hn{box-shadow:inset 0 0 0 1px var(--grid)}.sw{width:14px;height:14px}
 #statlist tr.on td{background:rgba(76,201,255,.1)}#statlist td:last-child,#statlist th:last-child{padding-right:6px}#statlist .muted{font-size:12.5px}
@@ -191,3 +191,5 @@ header{position:relative}#blkout td:nth-child(2){white-space:nowrap}
 #dnslist td.num{text-align:left;font-size:13px}#dnslist td.num:nth-child(4){text-align:right}#dnslist td.num:empty{display:none}
 #dnslist td.num:nth-child(3)::before{content:"回應　";color:var(--ink2)}#dnslist td.num:nth-child(4)::before{content:"未快取查詢　";color:var(--ink2)}
 }
+.pickn{display:flex;gap:6px;min-width:0}.pickn select{min-width:0}#nation{width:9.5em}
+@media(max-width:600px){.pickn{flex:1 1 100%}.pickn #area{flex:1 1 40%}.pickn #nation{flex:1 1 60%;width:auto}}

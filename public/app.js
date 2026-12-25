@@ -45,7 +45,55 @@ async function loadState() {
 
 const srcErr = k => state.sources[k].error ? `<p class="err">更新失敗：${esc(state.sources[k].error)}。${state.sources[k].ts ? `顯示 ${when(state.sources[k].ts)} 的資料。` : ''}</p>` : '';
 const localDay = () => new Date().toLocaleDateString('sv');
+// ---------- 選擇國家 ----------
+const HOME = 'taiwan';
+let areas = [], nation = localStorage.getItem('nation') ?? HOME, nat = null, natErr = null, natReq = 0;
+const abroadNow = () => nation !== HOME;
+const nationName = id => areas.flatMap(a => a[1]).find(c => c[0] === id)?.[1] ?? id;
+const nationCable = id => abroadNow() ? nat?.cables.find(c => c.id === id) : null;
+function fillNation() {
+  const area = areas.find(a => a[1].some(c => c[0] === nation)) ?? areas[0];
+  $('#area').innerHTML = areas.map(a => `<option${a === area ? ' selected' : ''}>${esc(a[0])}</option>`).join('');
+  $('#nation').innerHTML = area[1].map(c => `<option value="${c[0]}"${c[0] === nation ? ' selected' : ''}>${esc(c[1])}</option>`).join('');
+}
+function setNation(id) {
+  nation = id; localStorage.setItem('nation', id); nat = natErr = pickedCable = null; const n = ++natReq;
+  fillNation(); showNation(true); if (!abroadNow()) return;
+  const ask = first => api(`/api/country?id=${id}`).then(r => { if (n === natReq) nat = r; }, e => { if (n === natReq && first) natErr = e.message; }).then(() => {
+    if (n !== natReq) return; first ? showNation(true) : renderSpecs();
+    if (nat && !nat.full) setTimeout(() => { if (n === natReq) ask(false); }, 3000); // 全長在背景補上
+  });
+  ask(true);
+}
+/** 只有海纜障礙與海纜規格會換國家，路由、DNS 與路徑追蹤一律以台灣為準 */
+function applyNation(fly) {
+  const on = abroadNow() && ['faults', 'specs'].includes(side);
+  $('#maptitle').textContent = { faults: `${nationName(nation)}海纜`, specs: `${nationName(nation)}海纜`, routes: '對外路由', dnsmap: '對外 DNS', svcpath: '路徑追蹤' }[side];
+  $('#okword').textContent = on ? '沒有通報或沒有資料' : '無通報障礙';
+  $('#views [data-v=tw]').textContent = on ? '國家周邊' : '台灣周邊';
+  if (!globe) return;
+  const key = !on ? 'home' : nat ? nation : 'wait';
+  if (globe.shown0 !== key) { globe.shown0 = key; globe.choose(!on ? null : { ids: new Set(nat?.cables.map(c => c.id)), landings: nat?.landings ?? [] }); painted = null; paintCables(); }
+  if (fly) flyNation(on);
+}
+function flyNation(on) {
+  const own = on ? nat?.landings.filter(l => l.own).map(l => l.at) : null; if (on && !own?.length) return;
+  press($('#views'), $(`#views [data-v=${on ? 'tw' : 'asia'}]`)); on ? globe.frameOn(own) : globe.fly('asia');
+}
+function showNation(fly) { if (!state) return; renderFaults(); renderSpecs(); applyNation(fly); drawRoute(false); }
+$('#area').addEventListener('change', e => setNation(areas[e.target.selectedIndex][1][0][0]));
+$('#nation').addEventListener('change', e => setNation(e.target.value));
+/** 障礙公告只有台灣的，其他國家只能指出同時連到台灣的海纜 */
+function foreignFaults() {
+  const name = esc(nationName(nation)), wait = natErr ? `<p class="err">${name}的海纜資料取得失敗：${esc(natErr)}</p><div class="seg acts"><button data-retry>重試</button></div>` : '<p class="note">讀取海纜資料中…</p>';
+  const cs = nat?.cables ?? [], shared = cs.filter(c => c.to.includes(HOME)), bad = shared.filter(c => cableFaults(c.id).length);
+  return `<h2>沒有${name}的障礙公告</h2><p class="note">NetWatch 的障礙資料來自台灣的<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>，只涵蓋連到台灣的海纜。其他海纜就算有障礙，這裡也不會知道。</p>${!nat ? wait : `<p>${name}共有 ${cs.length} 條海纜：國際 ${cs.filter(c => c.to.length && !c.planned).length} 條、國內 ${cs.filter(c => !c.to.length && !c.planned).length} 條、規劃中 ${cs.filter(c => c.planned).length} 條。</p>
+    <p class="sub">同時連到台灣，有障礙通報</p>${bad.map(c => `<div class="fault"><h3>${esc(c.name)}</h3><ul>${cableFaults(c.id).map(x => `<li>${esc(x.detail)}<br><span class="muted">${x.since} 起，${esc(x.retiring ? `預計 ${x.eta ?? ''} 除役` : `預計 ${x.eta ?? x.etaText} 修復`)}</span></li>`).join('')}</ul></div>`).join('') || `<p class="note">${shared.length ? '目前沒有。' : `${name}沒有直接連到台灣的海纜。`}</p>`}
+    ${shared.length > bad.length ? `<p class="sub">同時連到台灣，沒有通報</p><p>${shared.filter(c => !bad.includes(c)).map(c => `<span class="chip">${esc(c.name)}${c.planned ? '（規劃中）' : ''}</span>`).join('')}</p>` : ''}`}`;
+}
+$('.side').addEventListener('click', e => { if ('retry' in e.target.dataset) setNation(nation); });
 function renderFaults() {
+  if (abroadNow()) return void ($('#faults').innerHTML = foreignFaults());
   const f = state.faults, groups = new Map();
   for (const x of f?.faults ?? []) { const k = x.code ?? x.name; groups.has(k) ? groups.get(k).push(x) : groups.set(k, [x]); }
   const item = xs => {
@@ -77,16 +125,18 @@ function renderTraffic() {
 const capText = c => c?.cap ? `${c.cap.tbps} Tbps${c.cap.more ? ' 以上' : ''}` : null;
 const capLine = c => `${c?.length ? `全長 ${esc(c.length.replace('km', '公里'))}，` : ''}${c?.cap ? `設計容量 ${capText(c)}（最多約每秒 ${size(c.cap.tbps / 8 * 1e12)}${c.cap.old ? '，早期數字，可能已擴充' : ''}）` : '設計容量未查到'}`;
 function renderSpecs() {
-  const box = $('#specs'), focus = document.activeElement?.dataset?.cable, top = box.scrollTop, all = state.cables.filter(c => c.regions?.length);
-  const now = all.filter(c => !c.planned).sort((a, b) => (b.cap?.tbps ?? 0) - (a.cap?.tbps ?? 0)), plan = all.filter(c => c.planned).sort((a, b) => a.rfs - b.rfs);
+  const box = $('#specs'), focus = document.activeElement?.dataset?.cable, top = box.scrollTop, on = abroadNow(), on0 = on, all = on ? nat?.cables ?? [] : state.cables.filter(c => c.regions?.length);
+  if (on && !nat) return void (box.innerHTML = foreignFaults());
+  const watched = new Set(state.cables.map(c => c.id));
+  const live = all.filter(c => !c.planned).sort((a, b) => (b.cap?.tbps ?? 0) - (a.cap?.tbps ?? 0) || (on ? (b.rfs ?? 0) - (a.rfs ?? 0) : 0)), now = on ? live.filter(c => c.to.length) : live, dom = on ? live.filter(c => !c.to.length) : [], plan = all.filter(c => c.planned).sort((a, b) => (a.rfs ?? 9999) - (b.rfs ?? 9999));
   const row = c => {
-    const fs = cableFaults(c.id), cut = fs.some(f => f.kind === 'cut'), on = pickedCable === c.id;
+    const fs = cableFaults(c.id), cut = fs.some(f => f.kind === 'cut'), on = pickedCable === c.id, far = c.to?.map(nationName);
     const cell = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-    return `<div class="spec${on ? ' on' : ''}"><button data-cable="${c.id}" aria-pressed="${on}"><strong>${esc(c.name)}</strong><span class="st">${c.planned ? `<span class="muted">規劃中</span>` : `${icon(cut ? 'critical' : fs.length ? 'warning' : 'good')}${cut ? '斷纜' : fs.length ? '部分受損' : '無通報'}`}</span></button>
-      <dl>${cell('設計容量', c.cap ? `<b>${capText(c)}</b>` : '未查到')}${cell('最多每秒', c.cap ? `約 ${size(c.cap.tbps / 8 * 1e12)}` : '—')}${cell('全長', c.length ? esc(c.length.replace('km', '公里')) : '未查到')}${cell(c.planned ? '預計啟用' : '啟用', `${c.rfs} 年`)}</dl>
-      <span class="muted">台灣直達${c.regions.map(r => CC[r] ?? r).join('、')}${c.cap?.old ? '；容量為早期數字，可能已擴充' : ''}${c.cap ? `　<a href="${esc(c.cap.src)}" target="_blank" rel="noopener">來源</a>` : ''}</span></div>`;
+    return `<div class="spec${on ? ' on' : ''}"><button data-cable="${c.id}" aria-pressed="${on}"><strong>${esc(c.name)}</strong><span class="st">${c.planned ? `<span class="muted">規劃中</span>` : !watched.has(c.id) ? '' : `${icon(cut ? 'critical' : fs.length ? 'warning' : 'good')}${cut ? '斷纜' : fs.length ? '部分受損' : '無通報'}`}</span></button>
+      <dl>${on0 && !c.cap ? '' : cell('設計容量', c.cap ? `<b>${capText(c)}</b>` : '未查到') + cell('最多每秒', c.cap ? `約 ${size(c.cap.tbps / 8 * 1e12)}` : '—')}${cell('全長', c.length ? esc(c.length.replace('km', '公里')) : on0 && !nat.full ? '讀取中' : '未查到')}${cell(c.planned ? '預計啟用' : '啟用', c.rfs ? `${c.rfs} 年` : '未公布')}</dl>
+      <span class="muted">${far ? far.length ? `連到${far.length > 6 && !on ? `${far.slice(0, 6).join('、')}等 ${far.length} 國，點選看全部` : far.join('、')}` : '國內海纜' : `台灣直達${c.regions.map(r => CC[r] ?? r).join('、')}`}${c.cap?.old ? '；容量為早期數字，可能已擴充' : ''}${c.cap ? `　<a href="${esc(c.cap.src)}" target="_blank" rel="noopener">來源</a>` : ''}</span></div>`;
   };
-  box.innerHTML = `<h2>${now.length} 條國際海纜連到台灣</h2><p class="note">設計容量是整個系統最多能傳的量，不是現在的流量；各海纜的即時流量業者沒有公開。點選可在地球上單獨顯示。</p>${now.map(row).join('')}${plan.length ? `<p class="sub">規劃中</p>${plan.map(row).join('')}` : ''}`;
+  box.innerHTML = `<h2>${now.length} 條國際海纜連到${esc(nationName(nation))}</h2><p class="note">設計容量是整個系統最多能傳的量，不是現在的流量；${on ? '只整理了部分連到台灣的海纜，查不到的不列。' : '各海纜的即時流量業者沒有公開。'}點選可在地球上單獨顯示。</p>${now.map(row).join('')}${dom.length ? `<p class="sub">國內海纜</p>${dom.map(row).join('')}` : ''}${plan.length ? `<p class="sub">規劃中</p>${plan.map(row).join('')}` : ''}`;
   box.scrollTop = top; if (focus) box.querySelector(`[data-cable="${focus}"]`)?.focus({ preventScroll: true });
 }
 $('#specs').addEventListener('click', e => { const b = e.target.closest('[data-cable]'); if (!b) return; pickedCable = pickedCable === b.dataset.cable ? null : b.dataset.cable; renderSpecs(); drawRoute(false); });
@@ -313,14 +363,14 @@ $('#tabs').addEventListener('click', e => { if (e.target.dataset.p) setSide(e.ta
 const bare = p => p === 'dnsmap' || p === 'svcpath';
 function setSide(p) {
   const from = side; press($('#tabs'), $(`#tabs [data-p=${p}]`)); side = p;
-  $('#maptitle').textContent = { faults: '台灣海纜', specs: '海纜規格', routes: '對外路由', dnsmap: '對外 DNS', svcpath: '路徑追蹤' }[p];
   $('#map canvas').setAttribute('aria-label', bare(p) ? '網路路徑地球儀，清單見右側' : '連接台灣的海底電纜地球儀，清單見右側');
   for (const x of document.querySelectorAll('.mapsec [data-m]')) x.hidden = !x.dataset.m.split(' ').includes(p);
   for (const id of ['faults', 'specs', 'routes', 'dnsmap', 'svcpath']) $('#' + id).hidden = id !== p;
   if (p === 'svcpath') renderSvcPath();
+  applyNation(false);
   drawRoute(bare(p) || (p === 'routes' && !!picked));
   if (bare(p)) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
-  else if (bare(from) && !(p === 'routes' && picked)) { press($('#views'), $('#views [data-v=asia]')); globe?.fly('asia'); }
+  else if (!(p === 'routes' && picked) && (bare(from) || (abroadNow() && (p === 'routes') !== (from === 'routes')))) { if (globe) flyNation(abroadNow() && p !== 'routes'); }
 }
 
 function renderDns() {
@@ -495,7 +545,9 @@ $('#heat').addEventListener('pointerover', e => {
 $('#heat').addEventListener('pointerleave', hideTip);
 
 // ---------- 體檢與測速 ----------
-let lab = null, labTimer = null;
+let lab = null, labTimer = null, spdNode = localStorage.getItem('spdnode') ?? 'auto';
+const nodeNow = () => lab?.nodes.find(n => n.id === spdNode) ?? lab?.nodes[0];
+const quota = n => lab.metered ? n.up ? 60 : 40 : n.id === 'auto' ? 600 : n.up ? 350 : 250;
 const speed = v => v >= 1e9 ? `${(v / 1e9).toFixed(2)} Gbps` : v < 1e7 ? `${(v / 1e6).toFixed(1)} Mbps` : `${Math.round(v / 1e6)} Mbps`;
 async function loadLab() {
   clearTimeout(labTimer);
@@ -503,25 +555,29 @@ async function loadLab() {
   if (page() === 'lab' && lab?.running) labTimer = setTimeout(loadLab, 400);
 }
 async function runLab(u) {
-  if (u === 'speed' && lab?.metered && !confirm('目前使用行動數據，測速最多會用掉約 60 MB。要繼續嗎？')) return;
-  try { lab = await api('/api/' + u, { method: 'POST' }); } catch (x) { return void ($(u === 'speed' ? '#spd' : '#chk').innerHTML = `<p class="err">${esc(x.message)}</p>`); }
+  if (u === 'speed' && lab?.metered && !confirm(`目前使用行動數據，測速最多會用掉約 ${quota(nodeNow())} MB。要繼續嗎？`)) return;
+  try { lab = await api('/api/' + u + (u === 'speed' ? `?node=${nodeNow()?.id ?? 'auto'}` : ''), { method: 'POST' }); } catch (x) { return void ($(u === 'speed' ? '#spd' : '#chk').innerHTML = `<p class="err">${esc(x.message)}</p>`); }
   renderLab(); loadLab();
 }
 function renderLab() {
   const c = lab.check, s = lab.speed;
   $('#chkgo').disabled = $('#spdgo').disabled = lab.running; $('#chkgo').textContent = c?.running ? '檢查中' : c ? '重新檢查' : '開始檢查';
   $('#spdgo').textContent = s?.running ? '測試中' : s ? '重新測試' : '開始測速';
-  $('#spdnote').textContent = `連到 Cloudflare 的公開測速服務，對方會看到你的 IP。速度越快用掉的流量越多，一次最多約 ${lab.metered ? '60' : '600'} MB。測試期間暫停例行監測。`;
+  const nd = nodeNow(), sel = $('#spdnode');
+  if (sel.options.length !== lab.nodes.length) sel.innerHTML = [...new Set(lab.nodes.map(n => n.group))].map(g => `<optgroup label="${esc(g)}">${lab.nodes.filter(n => n.group === g).map(n => `<option value="${n.id}">${esc(n.name)}${n.id === 'auto' ? '' : `（${esc(n.org)}）`}</option>`).join('')}</optgroup>`).join('');
+  sel.value = nd.id; sel.disabled = lab.running;
+  $('#spdnote').textContent = `${nd.id === 'auto' ? '由 Cloudflare 分配最近的機房，最能反映線路本身的速度' : nd.id === 'hinet' ? '連到中華電信的公開測速檔案，反映台灣境內的速度' : `連到${nd.name}的公開測速點，結果會受距離、海纜與對方負載影響，不代表線路上限`}。${nd.up ? '' : '這個節點只能測下載。'}一次最多約 ${quota(nd)} MB，測速業者會看到你的 IP；測試期間暫停例行監測。`;
   const lines = (c?.lines ?? []).map(l => `<tr><td>${icon(ST[l.state][0])}</td><td>${esc(l.name)}<br><span class="muted">${esc(l.note)}</span></td><td class="num">${esc(l.value)}</td></tr>`).join('');
   $('#chk').innerHTML = !c ? '' : c.error ? `<p class="err">${esc(c.error)}</p>` : `${c.running ? `<p class="step">${esc(c.step)}…</p>` : `<div class="res" data-lv="${c.result.level}">${icon(c.result.level)}<div><strong>${esc(c.result.title)}</strong><p>${esc(c.result.detail)}</p></div></div><div class="seg acts"><button id="copy">複製結果</button></div>`}${lines ? `<table class="lines"><tbody>${lines}</tbody></table>` : ''}${c.running ? '' : `<p class="note">${when(c.at)}${c.net ? `，${esc(c.net)}` : ''}。複製的內容包含路由器與電信商節點的位址，不含你的對外 IP。</p>`}`;
-  const big = (k, name, m) => { const now = s.running && s.phase === k; return `<div class="sp${now ? ' now' : ''}"><span>${name}</span><b>${s[k] != null ? speed(s[k]) : now ? speed(s.now ?? 0) : '—'}</b><span class="muted">${s[k] != null && s[m] != null ? `期間延遲 ${ms(s[m])}` : now ? '測試中' : ''}</span></div>`; };
+  const big = (k, name, m) => { const now = s.running && s.phase === k; return `<div class="sp${now ? ' now' : ''}"><span>${name}</span><b>${s[k] != null ? speed(s[k]) : now ? speed(s.now ?? 0) : '—'}</b><span class="muted">${s[k] != null && s[m] != null ? `期間延遲 ${ms(s[m])}` : now ? '測試中' : k === 'up' && s.noUp ? '此節點不提供' : ''}</span></div>`; };
   const worst = s && Math.max(s.downMs ?? 0, s.upMs ?? 0) - (s.idle ?? 0);
   const say = s && !s.running && !s.error && s.idle != null ? worst < 30 ? '線路滿載時延遲幾乎沒有增加，一邊下載一邊視訊或玩遊戲不太受影響。' : worst < 100 ? `線路滿載時延遲會增加約 ${Math.round(worst)} ms，一邊下載一邊玩遊戲可能有感。` : `線路滿載時延遲會增加約 ${Math.round(worst)} ms，下載時視訊和遊戲會明顯卡頓。可在路由器開啟 QoS，或限制下載軟體的速度。` : '';
   const log = lab.speeds ?? [];
-  $('#spd').innerHTML = (!s ? '' : `${s.error ? `<p class="err">${esc(s.error)}</p>` : ''}${s.error && s.down == null ? '' : `<div class="sps">${big('down', '下載', 'downMs')}${big('up', '上傳', 'upMs')}</div><p>閒置延遲 ${s.idle != null ? ms(s.idle) : '量測中'}${s.place ? `，測速點在${esc(s.place)}` : ''}${s.bytes ? `，已用 ${size(s.bytes)}` : ''}</p>${say ? `<p>${say}</p>` : ''}`}${s.running ? '<div class="seg acts"><button id="halt">停止</button></div>' : ''}`)
-    + (log.length ? `<p class="sub">過去的結果</p><table><thead><tr><th>時間</th><th class="num">下載</th><th class="num">上傳</th><th class="num">閒置延遲</th></tr></thead><tbody>${log.slice(0, 10).map(x => `<tr><td>${when(x.at)}${x.net ? `<br><span class="muted">${esc(x.net)}</span>` : ''}</td><td class="num">${speed(x.down)}</td><td class="num">${speed(x.up)}</td><td class="num">${x.idle == null ? '—' : ms(x.idle)}</td></tr>`).join('')}</tbody></table>` : '');
+  $('#spd').innerHTML = (!s ? '' : `${s.error ? `<p class="err">${esc(s.error)}</p>` : ''}${s.error && s.down == null ? '' : `<div class="sps">${big('down', '下載', 'downMs')}${big('up', '上傳', 'upMs')}</div><p>閒置延遲 ${s.idle != null ? ms(s.idle) : '量測中'}${s.place ? `，測速點：${esc(s.place)}` : ''}${s.bytes ? `，已用 ${size(s.bytes)}` : ''}</p>${say ? `<p>${say}</p>` : ''}`}${s.running ? '<div class="seg acts"><button id="halt">停止</button></div>' : ''}`)
+    + (log.length ? `<p class="sub">過去的結果</p><table><thead><tr><th>時間</th><th class="num">下載</th><th class="num">上傳</th><th class="num">閒置延遲</th></tr></thead><tbody>${log.slice(0, 10).map(x => `<tr><td>${when(x.at)}${x.place || x.net ? `<br><span class="muted">${esc([x.place, x.net].filter(Boolean).join('，'))}</span>` : ''}</td><td class="num">${speed(x.down)}</td><td class="num">${x.up == null ? '—' : speed(x.up)}</td><td class="num">${x.idle == null ? '—' : ms(x.idle)}</td></tr>`).join('')}</tbody></table>` : '');
 }
 $('#chkgo').addEventListener('click', () => runLab('checkup'));
+$('#spdnode').addEventListener('change', e => { spdNode = e.target.value; localStorage.setItem('spdnode', spdNode); renderLab(); });
 $('#spdgo').addEventListener('click', () => runLab('speed'));
 $('#spd').addEventListener('click', e => { if (e.target.id === 'halt') { e.target.disabled = true; api('/api/lab/stop', { method: 'POST' }).catch(() => {}); } });
 $('#chk').addEventListener('click', async e => {
@@ -564,15 +620,16 @@ async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
-    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); paintCables(); renderRoutes(); drawRoute(false);
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false);
   } catch { setTimeout(loadMap, 5000); }
 }
 const cableFaults = id => (state?.faults?.faults ?? []).filter(f => f.mapId === id);
 function paintCables() {
   if (!globe || !state) return;
-  const status = Object.fromEntries(map.cables.filter(c => c.tw).map(c => { const f = cableFaults(c.id); return [c.id, c.planned ? 'plan' : f.some(x => x.kind === 'cut') ? 'cut' : f.length ? 'partial' : 'ok']; }));
+  const own = abroadNow() && ['faults', 'specs'].includes(side) ? nat?.cables ?? [] : map.cables.filter(c => c.tw), ids = new Set(own.map(c => c.id));
+  const status = Object.fromEntries(own.map(c => { const f = cableFaults(c.id); return [c.id, c.planned ? 'plan' : f.some(x => x.kind === 'cut') ? 'cut' : f.length ? 'partial' : 'ok']; }));
   const best = r => { const xs = r.targets.map(t => t.rtt).filter(x => x != null); return xs.length ? Math.min(...xs) : null; };
-  const data = { status, faults: state.faults?.faults ?? [], nodes: state.regions.filter(r => NODE_AT[r.id]).map(r => ({ id: r.id, name: r.name, state: r.state, rtt: best(r), at: NODE_AT[r.id] })) };
+  const data = { status, faults: (state.faults?.faults ?? []).filter(f => !abroadNow() || !globe.shown0 || globe.shown0 === 'home' || ids.has(f.mapId)), nodes: state.regions.filter(r => NODE_AT[r.id]).map(r => ({ id: r.id, name: r.name, state: r.state, rtt: best(r), at: NODE_AT[r.id] })) };
   const key = JSON.stringify(data); if (key !== painted) { painted = key; globe.setData(data); }
 }
 function onHover(h, e) {
@@ -580,13 +637,15 @@ function onHover(h, e) {
   if (h.fault) { const x = h.fault; return showTip(e, `<strong>${esc(x.name)}</strong><br>${esc(x.detail)}<br>${x.since} 起，${esc(x.retiring ? `預計 ${x.eta} 除役` : `預計 ${x.eta ?? x.etaText} 修復`)}`); }
   if (h.node) return showTip(e, `<strong>${esc(h.node.name)}</strong> ${ST[h.node.state][1]}<br>最低延遲 ${ms(h.node.rtt)}`);
   if (h.landing) return showTip(e, `登陸站：${esc(h.landing.name)}`);
-  const x = map.cables.find(q => q.id === h.cable), fs = cableFaults(h.cable);
-  showTip(e, `<strong>${esc(x.name)}</strong><br>${x.planned ? `規劃中，預計 ${x.rfs} 年啟用` : `${capLine(state.cables.find(q => q.id === x.id))}<br>${x.rfs} 年啟用${fs.length ? fs.map(q => `<br>${esc(q.name)}：${esc(q.detail)}`).join('') : '<br>無通報障礙'}`}`);
+  const x = nationCable(h.cable) ?? map.cables.find(q => q.id === h.cable), fs = cableFaults(h.cable), here = state.cables.find(q => q.id === x.id);
+  showTip(e, `<strong>${esc(x.name)}</strong><br>${x.planned ? `規劃中${x.rfs ? `，預計 ${x.rfs} 年啟用` : ''}` : `${capLine(here ?? x)}${x.rfs ? `<br>${x.rfs} 年啟用` : ''}${fs.length ? fs.map(q => `<br>${esc(q.name)}：${esc(q.detail)}`).join('') : here ? '<br>無通報障礙' : '<br>沒有障礙資料'}`}`);
 }
 const press = (box, b) => box.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
-$('#views').addEventListener('click', e => { if (!VIEWS[e.target.dataset.v]) return; press($('#views'), e.target); globe?.fly(e.target.dataset.v); });
+$('#views').addEventListener('click', e => { if (!VIEWS[e.target.dataset.v]) return; if (e.target.dataset.v === 'tw' && abroadNow() && ['faults', 'specs'].includes(side)) return void (globe && flyNation(true)); press($('#views'), e.target); globe?.fly(e.target.dataset.v); });
 $('#zoom').addEventListener('click', e => { const f = +e.target.dataset.z; if (f) globe?.zoom(f); });
 $('#ranges').addEventListener('click', e => { if (!e.target.dataset.h) return; press($('#ranges'), e.target); hours = +e.target.dataset.h; loadHist(); });
 
-showPage(); await loadState(); await loadHist(); loadMap();
+areas = await api('/countries.json').catch(() => [['東亞', [[HOME, '台灣']]]]);
+if (!areas.some(a => a[1].some(c => c[0] === nation))) nation = HOME;
+fillNation(); showPage(); await loadState(); if (abroadNow()) setNation(nation); await loadHist(); loadMap();
 setInterval(loadState, 10000); setInterval(loadHist, 30000);

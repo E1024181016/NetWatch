@@ -40,7 +40,8 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
         (true, "/api/mine/remove") => if e.remove_mine(&q("id").unwrap_or_default()) { json_out(200, &json!({})) } else { err(404, "找不到這個目標") },
         (false, "/api/stats") => json_out(200, &e.stats(q("days").and_then(|d| d.parse().ok()).unwrap_or(7))),
         (false, "/api/lab") => json_out(200, &e.lab_view()),
-        (true, p @ ("/api/checkup" | "/api/speed")) => if if p == "/api/speed" { e.start_speed() } else { e.start_check() } { json_out(200, &e.lab_view()) } else { err(409, "目前無法開始：另一項檢測還在進行，或沒有網路") },
+        (false, "/api/country") => e.country(&q("id").unwrap_or_default()).map_or_else(|x| err(502, &x), |v| json_out(200, &v)),
+        (true, p @ ("/api/checkup" | "/api/speed")) => if match (p, crate::speed::node(&q("node").unwrap_or("auto".into()))) { ("/api/checkup", _) => e.start_check(), (_, Some(n)) => e.start_speed(n), _ => return err(400, "沒有這個測速點") } { json_out(200, &e.lab_view()) } else { err(409, "目前無法開始：另一項檢測還在進行，或沒有網路") },
         (true, "/api/lab/stop") => { e.stop_lab(); json_out(200, &json!({})) }
         (true, "/api/trace") => {
             if TRACING.swap(true, Ordering::SeqCst) { return err(429, "已有路由追蹤進行中，請稍候"); }

@@ -1,4 +1,4 @@
-//! 網速測試：連到 Cloudflare 的公開測速服務，同時量滿載時的延遲
+//! 網速測試：連到各地業者公開的測速點，同時量滿載時的延遲
 use crate::probes;
 use crate::util::{median, secs};
 use std::io::{Error, Read};
@@ -6,9 +6,34 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const HOST: &str = "speed.cloudflare.com";
 const WORKERS: usize = 6;
-const CHUNK: u64 = 25_000_000; // 單次要求太大會被拒絕
+const CHUNK: u64 = 20_000_000; // 單次要求太大會被拒絕
+
+/// 測速點。up 為空代表只提供下載；都是業者公開供測速使用的檔案
+pub struct Node { pub id: &'static str, pub name: &'static str, pub org: &'static str, pub group: &'static str, pub host: &'static str, down: &'static str, up: &'static str }
+const fn n(id: &'static str, name: &'static str, org: &'static str, group: &'static str, host: &'static str, down: &'static str, up: &'static str) -> Node { Node { id, name, org, group, host, down, up } }
+const VULTR: &str = "/vultr.com.100MB.bin";
+const LIBRE: (&str, &str) = ("/backend/garbage.php?ckSize=20", "/backend/empty.php");
+pub static NODES: &[Node] = &[
+    n("auto", "自動選擇最近的節點", "Cloudflare", "最近", "speed.cloudflare.com", "/__down?bytes=20000000", "/__up"),
+    n("hinet", "台灣", "中華電信", "台灣", "http.speed.hinet.net", "/test_100m.zip", ""),
+    n("tyo", "東京", "DataPacket", "東亞", "tyo.download.datapacket.com", "/100mb.bin", ""),
+    n("osk", "大阪", "Vultr", "東亞", "osk-jp-ping.vultr.com", VULTR, ""),
+    n("sel", "首爾", "Vultr", "東亞", "sel-kor-ping.vultr.com", VULTR, ""),
+    n("hkg", "香港", "DataPacket", "東亞", "hkg.download.datapacket.com", "/100mb.bin", ""),
+    n("sin", "新加坡", "DataPacket", "東南亞與南亞", "sin.download.datapacket.com", "/100mb.bin", ""),
+    n("bom", "孟買", "Vultr", "東南亞與南亞", "bom-in-ping.vultr.com", VULTR, ""),
+    n("syd", "雪梨", "Vultr", "大洋洲", "syd-au-ping.vultr.com", VULTR, ""),
+    n("lax", "洛杉磯", "Clouvider", "美洲", "la.speedtest.clouvider.net", LIBRE.0, LIBRE.1),
+    n("nyc", "紐約", "Clouvider", "美洲", "nyc.speedtest.clouvider.net", LIBRE.0, LIBRE.1),
+    n("tor", "多倫多", "Vultr", "美洲", "tor-ca-ping.vultr.com", VULTR, ""),
+    n("sao", "聖保羅", "Vultr", "美洲", "sao-br-ping.vultr.com", VULTR, ""),
+    n("lon", "倫敦", "Clouvider", "歐洲與非洲", "lon.speedtest.clouvider.net", LIBRE.0, LIBRE.1),
+    n("fra", "法蘭克福", "DataPacket", "歐洲與非洲", "fra.download.datapacket.com", "/100mb.bin", ""),
+    n("jnb", "約翰尼斯堡", "Vultr", "歐洲與非洲", "jnb-za-ping.vultr.com", VULTR, ""),
+];
+pub fn node(id: &str) -> Option<&'static Node> { NODES.iter().find(|n| n.id == id) }
+impl Node { pub fn uploads(&self) -> bool { !self.up.is_empty() } }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Way { Down, Up }
@@ -39,14 +64,14 @@ fn agent(ip: &str) -> Result<ureq::Agent, String> {
 }
 /// 測速點的機場代碼
 pub fn colo(ip: &str) -> Result<Option<String>, String> {
-    let r = agent(ip)?.get(&format!("https://{HOST}/__down?bytes=0")).call().map_err(reason)?;
+    let r = agent(ip)?.get(&format!("https://{}/__down?bytes=0", NODES[0].host)).call().map_err(reason)?;
     Ok(r.header("cf-ray").and_then(|x| x.rsplit('-').next()).filter(|x| x.len() == 3).map(str::to_lowercase))
 }
 fn reason(e: ureq::Error) -> String {
     match e { ureq::Error::Status(403 | 429, _) => "測速服務暫時不接受更多測試，請過幾分鐘再試".into(), e => format!("測速服務：{}", crate::util::http_error(e)) }
 }
 /// tick 每 0.25 秒收到目前速度（bit/秒）與已用流量
-pub fn run(ip: &str, way: Way, limit: &Limit, cancel: &AtomicBool, tick: impl Fn(f64, u64)) -> Result<Outcome, String> {
+pub fn run(node: &Node, ip: &str, way: Way, limit: &Limit, cancel: &AtomicBool, tick: impl Fn(f64, u64)) -> Result<Outcome, String> {
     let (bytes, stop, alive, error) = (AtomicU64::new(0), AtomicBool::new(false), AtomicU64::new(WORKERS as u64), Mutex::new(None));
     let mut block = vec![0u8; 65_536];
     let _ = getrandom::fill(&mut block);
@@ -55,12 +80,12 @@ pub fn run(ip: &str, way: Way, limit: &Limit, cancel: &AtomicBool, tick: impl Fn
         let (mut buf, mut fails) = (vec![0u8; 65_536], 0);
         while !stop.load(Relaxed) {
             let r = if way == Way::Down {
-                agent.get(&format!("https://{HOST}/__down?bytes={CHUNK}")).call().map(|r| {
+                agent.get(&format!("https://{}{}", node.host, node.down)).call().map(|r| {
                     let mut s = r.into_reader();
                     while !stop.load(Relaxed) { match s.read(&mut buf) { Ok(n) if n > 0 => { bytes.fetch_add(n as u64, Relaxed); } _ => break } }
                 })
             } else {
-                agent.post(&format!("https://{HOST}/__up")).set("content-type", "application/octet-stream").set("content-length", &CHUNK.to_string()).send(Feed { left: CHUNK, sent: &bytes, stop: &stop, block: &block }).map(drop)
+                agent.post(&format!("https://{}{}", node.host, node.up)).set("content-type", "application/octet-stream").set("content-length", &CHUNK.to_string()).send(Feed { left: CHUNK, sent: &bytes, stop: &stop, block: &block }).map(drop)
             };
             match r {
                 Err(_) if stop.load(Relaxed) => break,
