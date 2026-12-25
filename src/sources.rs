@@ -182,6 +182,65 @@ pub fn parse_ioda(j: &Value) -> Res {
     }).collect())
 }
 
+// ---------- 全球斷網 ----------
+const IODA_API: &str = "https://api.ioda.inetintel.cc.gatech.edu/v2/";
+/// 低於近 7 天中位數的這個比例才算中斷
+const DROP: f64 = 0.8;
+const WEEK: i64 = 7 * 86400;
+/// 警示中曾明顯下降的國家。IODA 的「進行中事件」常是早已恢復的小幅波動，因此只當作線索，再以實際數值確認
+fn suspects(alerts: &Value) -> Vec<String> {
+    let mut v: Vec<String> = arr(&alerts["data"]).iter().filter(|a| matches!(st(a, "datasource"), "bgp" | "ping-slash24") && st(a, "level") != "normal")
+        .filter(|a| a["value"].as_f64().zip(a["historyValue"].as_f64()).is_some_and(|(v, h)| h > 0.0 && v / h <= DROP)).map(|a| st(&a["entity"], "code").to_string()).filter(|c| c.len() == 2).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+/// 每個國家取一段：仍在中斷的優先，其次是最近結束的。時間為毫秒，until 為 null 表示仍在中斷
+pub fn parse_outages(raws: &[Value]) -> Vec<Value> {
+    let mut best: HashMap<String, (bool, i64, Value)> = HashMap::new();
+    for s in raws.iter().flat_map(|r| arr(&r["data"])).flat_map(arr) {
+        let (cc, src) = (st(s, "entityCode"), st(s, "datasource"));
+        let (Some(from), Some(step)) = (s["from"].as_i64(), s["step"].as_i64()) else { continue };
+        let vals: Vec<(i64, f64)> = arr(&s["values"]).iter().enumerate().filter_map(|(i, v)| Some((from + i as i64 * step, v.as_f64()?))).collect();
+        let Some(mid) = crate::util::median(vals.iter().map(|v| Some(v.1))) else { continue };
+        // 數量太少的國家，些微變動就會是很大的比例
+        if mid < if src == "bgp" { 10.0 } else { 30.0 } { continue; }
+        let mut runs: Vec<(i64, Option<i64>, f64, f64, usize)> = vec![];
+        let mut open = false;
+        for (t, v) in &vals {
+            let r = v / mid;
+            match (r < DROP, open) {
+                (true, true) => if let Some(x) = runs.last_mut() { x.2 = x.2.min(r); x.3 = r; x.4 += 1; },
+                (true, false) => { runs.push((*t, None, r, r, 1)); open = true; }
+                (false, true) => { if let Some(x) = runs.last_mut() { x.1 = Some(*t); } open = false; }
+                _ => {}
+            }
+        }
+        // 只有一個時間點且幅度不大，多半是量測誤差
+        let Some((a, b, low, last, _)) = runs.into_iter().rfind(|r| r.4 > 1 || r.2 < 0.5) else { continue };
+        let rank = (b.is_none(), b.unwrap_or(i64::MAX - (low * 1000.0) as i64));
+        if best.get(cc).is_none_or(|x| (x.0, x.1) < rank) {
+            best.insert(cc.into(), (rank.0, rank.1, json!({ "cc": cc, "source": if src == "bgp" { "bgp" } else { "ping" }, "since": a * 1000, "until": b.map(|b| b * 1000), "low": low, "now": last })));
+        }
+    }
+    let mut v: Vec<_> = best.into_values().collect();
+    v.sort_by_key(|x| std::cmp::Reverse((x.0, x.1)));
+    v.into_iter().map(|x| x.2).collect()
+}
+/// old 為上次的結果與時間（毫秒）；只需補查之後的警示，並重新確認先前列出的國家
+pub fn fetch_outages(old: Option<(&Value, i64)>) -> Res {
+    let t = now() / 1000;
+    let back = old.map_or(WEEK, |o| (t - o.1 / 1000 + 86400).clamp(86400, WEEK));
+    let mut codes = suspects(&get_json(&format!("{IODA_API}outages/alerts?from={}&until={t}&entityType=country&limit=4000", t - back), 40).and_then(|j| if j["data"].is_array() { Ok(j) } else { Err("格式已變更".into()) })?);
+    codes.extend(old.iter().flat_map(|o| arr(&o.0["list"])).map(|x| st(x, "cc").to_string()));
+    codes.sort();
+    codes.dedup();
+    if codes.is_empty() { return Ok(json!({ "list": [] })); }
+    let ask: Vec<String> = codes.chunks(25).flat_map(|c| ["bgp", "ping-slash24"].map(|d| format!("{IODA_API}signals/raw/country/{}?from={}&until={t}&datasource={d}&maxPoints=400", c.join(","), t - WEEK))).collect();
+    let raws = par(&ask, |u| get_json(u, 40)).into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({ "list": parse_outages(&raws) }))
+}
+
 // ---------- 由「距某地約 N 公里」推估障礙位置 ----------
 pub fn km(a: [f64; 2], b: [f64; 2]) -> f64 {
     let r = std::f64::consts::PI / 180.0;
@@ -244,6 +303,17 @@ mod tests {
         let two = json!([[[121.41, 25.18], [118.4, 24.4]], [[121.41, 25.18], [120.49, 26.37]]]);
         assert!(locate_fault("距淡水沙崙約150公里處", &two, segment_filter("臺馬二號海纜")).unwrap()[1] > 25.8);
         assert_eq!(locate_fault("距某地約5公里處", &json!([[[0, 0], [1, 1]]]), |_| true), None);
+    }
+    #[test]
+    fn outages() {
+        let a = |s: &str, l: &str, v: i64, cc: &str| json!({ "datasource": s, "level": l, "value": v, "historyValue": 100, "entity": { "code": cc } });
+        assert_eq!(suspects(&json!({ "data": [a("bgp", "critical", 40, "SY"), a("bgp", "normal", 40, "US"), a("merit-nt", "critical", 1, "DE"), a("ping-slash24", "warning", 95, "FR"), a("bgp", "critical", 10, "SY")] })), ["SY"]);
+        let s = |cc: &str, d: &str, k: i64, low: &[i64], tail: bool| { let mut v = vec![k; 20]; for (i, x) in low.iter().enumerate() { let n = if tail { 20 - low.len() + i } else { 5 + i }; v[n] = k * x / 100; } json!([{ "entityCode": cc, "datasource": d, "from": 0, "step": 1800, "values": v }]) };
+        let r = parse_outages(&[json!({ "data": [s("IQ", "bgp", 200, &[10, 20], false), s("SY", "bgp", 100, &[30, 5, 40], true), s("LS", "ping-slash24", 20, &[1, 1], true), s("ME", "ping-slash24", 300, &[70], false), s("NR", "bgp", 100, &[90, 90], true)] }), json!({ "data": [s("IQ", "ping-slash24", 100, &[50, 50], true)] })]);
+        assert_eq!(r.iter().map(|x| (st(x, "cc"), st(x, "source"), x["until"].is_null())).collect::<Vec<_>>(), [("SY", "bgp", true), ("IQ", "ping", true)]);
+        assert_eq!((r[0]["since"].as_i64(), r[0]["low"].as_f64(), r[0]["now"].as_f64()), (Some(17 * 1_800_000), Some(0.05), Some(0.4)));
+        let r = parse_outages(&[json!({ "data": [s("IQ", "bgp", 200, &[10, 20], false)] })]);
+        assert_eq!(r[0]["until"], 7 * 1_800_000);
     }
     #[test]
     fn ioda() {

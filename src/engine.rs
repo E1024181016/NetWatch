@@ -82,7 +82,7 @@ fn mobile() -> Value { json!({ "net": os::net().map(|n| n.name), "metered": os::
 #[cfg(not(target_os = "android"))]
 fn mobile() -> Value { Value::Null }
 fn capacity(id: &str) -> Value { json!(get(T::CAPACITY, id).map(|(t, more, old, src)| json!({ "tbps": t, "more": more, "old": old, "src": src }))) }
-const SOURCES: [&str; 8] = ["clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
+const SOURCES: [&str; 9] = ["outages", "clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
 /// 地圖已移除的舊海纜
 const APCN2: [&str; 5] = ["jp", "kr", "cn", "hk", "sg"];
 
@@ -135,6 +135,10 @@ impl Engine {
         self.repeat("路由", 6, 180, |e| e.route_round()); // 等端點位址解析完成
         self.repeat("DNS 路徑", 6, 180, |e| e.dns_path_round());
         self.repeat("IODA", 4, 600, |e| { e.refresh("ioda", sources::fetch_ioda); });
+        self.repeat("全球斷網", 9, 900, |e| if !os::metered() || e.stale("outages", DAY / 4) {
+            let old = lock(&e.m).src.get("outages").and_then(|s| Some((s.data.clone()?, s.ts?)));
+            e.refresh("outages", || sources::fetch_outages(old.as_ref().map(|o| (&*o.0, o.1))));
+        });
         self.repeat("維修公告", 4, 1800, |e| { e.refresh("maintenance", sources::fetch_maintenance); });
         self.repeat("TPIX", 4, 300, |e| { e.refresh("tpix", traffic::fetch_tpix); });
         self.repeat("新版本", 20, 3600, |e| if e.set().update(&e.cfg) { if e.stale("update", DAY / 2) { e.check_update(); } else { e.tell_update(); } });
@@ -645,9 +649,9 @@ impl Engine {
         (blocking["list"], blocking["listSrc"]) = (json!(data("blocklist")), src("blocklist"));
         for (k, v) in [
             ("version", json!(env!("CARGO_PKG_VERSION"))), ("now", json!(now())), ("interval", json!(self.set().probe(&self.cfg))), ("events", json!(events)),
-            ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
+            ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("outages", json!(data("outages"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
             ("traffic", json!({ "tpix": tp, "tpixError": tpix.and_then(|s| s.error.as_ref()), "pc": pc })), ("services", json!(m.svc_view)), ("localFault", json!(m.local_fault)), ("cables", json!(cables)),
-            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
+            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "outages": src("outages"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
         ] { o[k] = v; }
         o
     }

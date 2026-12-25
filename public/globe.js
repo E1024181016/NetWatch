@@ -161,9 +161,10 @@ export class Globe {
    * via：從上一點過來的實際走法（經緯度清單），沒有時畫成弧線。
    * segs：[{id, path, cut}]，可能經過的海纜區段；其他海纜變暗。
    */
-  setRoutes(routes, fly, segs = []) {
+  setRoutes(routes, fly, segs = [], live = false) {
     routes = routes?.filter(r => r.length) ?? [];
     const key = routes.length ? JSON.stringify([routes, segs.map(s => [s.id, s.cut, s.path.at(-1)])], (k, v) => k === 'via' && v ? [v.length, v[v.length >> 1]] : v) : null; if (key === this.routeKey && !fly) return;
+    const old = live && this.route?.live ? this.route : null, now = performance.now();
     this.routeKey = key; this.route = null; this.dirty = true; if (!key) return;
     const stops = new Map(), lines = new Map();
     for (const pts of routes) {
@@ -182,6 +183,12 @@ export class Globe {
       flush(pts.at(-1).dash);
     }
     this.route = { lines: [...lines.values()], stops: [...stops.values()], segs: segs.map(s => ({ ...s, g: geo(s.path.map(vec)) })) };
+    if (live) { // 新出現的線由起點長出來，結束的線淡出
+      const was = new Map(old?.lines.map(l => [l.key, l.born]));
+      this.route.live = true;
+      this.route.lines = [...lines].map(([key, l]) => ({ ...l, key, born: was.get(key) ?? now }));
+      this.route.gone = old ? [...old.gone.filter(l => now - l.end < 1500), ...old.lines.filter(l => !lines.has(l.key)).map(l => ({ ...l, end: now }))] : [];
+    }
     const V = [...this.route.stops.map(s => s.v), ...this.route.lines.flatMap(l => l.pace > 1 ? l.line.filter((_, k) => k % 24 === 12) : [])];
     if (!fly) return;
     const c = V.reduce((s, v) => s.map((x, d) => x + v[d]), [0, 0, 0]), m = Math.hypot(...c) || 1;
@@ -325,6 +332,7 @@ export class Globe {
       for (const { s, p } of on2) put(p[0], p[1], s.name, '#ecd9ff', 11, 'r:' + s.name, s.icons);
       this.spots = []; this.shown = []; return;
     }
+    if (this.marks) for (const { m, p } of this.marks.map(m => ({ m, p: this.pr(m.v) })).filter(x => on(x.p))) { boxes.push([p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8]); put(p[0], p[1], m.name, C.ink, 13, 'm:' + m.key); }
     if (this.bare) { this.spots = []; this.shown = []; return; }
     this.spots = this.faults.map(f => ({ f, p: this.pr(f.v) })).filter(s => on(s.p));
     for (const s of this.spots) boxes.push([s.p[0] - 9, s.p[1] - 9, s.p[0] + 9, s.p[1] + 9]);
@@ -371,6 +379,7 @@ export class Globe {
     if (this.holo) this.drawHolo(g, t, still);
     if (this.hot) { const c = this.mine.find(x => x.id === this.hot); g.beginPath(); for (const l of c.v) this.path(g, l); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     if (this.route) this.drawRoute(g, t, still);
+    if (this.marks) this.drawMarks(g, t, still);
     if (!still && !this.bare) {
       const speed = Math.min(9, 5 / this.z), gap = Math.max(1.6, 16 / this.z);
       const halo = new Path2D(), core = new Path2D(), W = this.w, H = this.h; // 合併成兩次填色
@@ -406,17 +415,47 @@ export class Globe {
       g.setLineDash([10, 6]); g.lineDashOffset = still ? 0 : -t / 45; g.globalAlpha = s.cut && !one ? .55 : 1; g.lineWidth = one ? 3 : 2; g.stroke();
       g.setLineDash([]); g.globalAlpha = 1;
     }
-    this.route.lines.forEach(({ line, dash, tone, wide, pace }, i) => {
+    if (!still) for (const l of this.route.gone ?? []) {
+      const k = 1 - (t - l.end) / 1500; if (k <= 0) continue;
+      g.beginPath(); let pen = false; for (const v of l.line) { const p = this.pr(v); if (p[2] <= 0) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; }
+      g.globalAlpha = k * .7; g.strokeStyle = '#c48cff'; g.lineWidth = 2; g.stroke(); g.globalAlpha = 1;
+    }
+    this.route.lines.forEach(({ line: all, dash, tone, wide, pace, born }, i) => {
+      const grow = born == null || still ? 1 : Math.min(1, Math.max(0, (t - born) / 1100)), line = grow < 1 ? all.slice(0, Math.max(2, Math.ceil(all.length * grow))) : all;
       const P = line.map(v => { const p = this.pr(v); return p[2] > 0 || Math.hypot(p[0] - this.w / 2, p[1] - this.h / 2) > this.R ? p : null; });
       g.beginPath(); let pen = false; for (const p of P) { if (!p) { pen = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; }
       g.lineJoin = g.lineCap = 'round'; g.strokeStyle = tone ?? '#c48cff'; g.globalAlpha = dash ? .12 : .25; g.lineWidth = wide ? 13 : 8; g.stroke(); g.globalAlpha = 1; g.lineWidth = wide ? 7 : 2.4; if (dash) g.setLineDash([3, 8]); g.stroke(); g.setLineDash([]);
+      if (born != null && !still && t - born < 2400) { g.globalAlpha = 1 - Math.max(0, t - born - 1100) / 1300; g.strokeStyle = '#fff'; g.lineWidth = 3.4; g.stroke(); g.globalAlpha = 1; }
       if (!still && !dash) { const n = Math.ceil(P.length / pace), head = Math.floor((t / 45 + i * 9) % (n + 14)); for (let k = 0; k < 14; k++) { const p = P[(head - k) * pace]; if (p) { g.globalAlpha = 1 - k / 14; g.fillStyle = '#fff'; g.beginPath(); g.arc(p[0], p[1], 3.4 - k * .2, 0, 7); g.fill(); } } g.globalAlpha = 1; }
     });
     g.lineCap = 'butt';
     for (const s of this.route.stops) { const p = this.pr(s.v); if (p[2] > 0) { g.fillStyle = C.bg; g.strokeStyle = '#c48cff'; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], 4.5, 0, 7); g.fill(); g.stroke(); } }
   }
+  /** 在地球上標示地點：[{key, name, at, tone, live}]，live 會閃動；null 清除 */
+  setMarks(list) {
+    const key = JSON.stringify(list); if (key === this.markKey) return;
+    this.markKey = key; this.marks = list?.map(m => ({ ...m, v: vec(m.at) })) ?? null; this.dirty = true;
+  }
+  drawMarks(g, t, still) {
+    this.marks.forEach((m, i) => {
+      const p = this.pr(m.v); if (p[2] <= 0) return;
+      if (m.live && !still) for (const o of [0, .5]) { const k = (t / 2400 + o + i * .17) % 1; g.globalAlpha = (1 - k) * .8; g.strokeStyle = m.tone; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], 8 + k * 34, 0, 7); g.stroke(); }
+      if (m.live) { const q = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], 26); q.addColorStop(0, m.tone); q.addColorStop(1, 'rgba(0,0,0,0)'); g.globalAlpha = .5; g.fillStyle = q; g.beginPath(); g.arc(p[0], p[1], 26, 0, 7); g.fill(); }
+      g.globalAlpha = 1; g.fillStyle = m.live ? m.tone : C.bg; g.strokeStyle = m.tone; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], m.live ? 6 : 4.5, 0, 7); g.fill(); g.stroke();
+    });
+  }
+  /** 滑鼠附近的連線終點 */
+  pickLive(x, y) {
+    const near = p => p[2] > 0 ? Math.hypot(p[0] - x, p[1] - y) : 1e9;
+    const s = this.route.stops.map(s => [near(this.pr(s.v)), s.name]).sort((a, b) => a[0] - b[0])[0]; if (s?.[0] < 13) return { stop: s[1] };
+    let best = 8, to = null;
+    for (const l of this.route.lines) { const k = l.pace; for (let i = 0; i < l.line.length; i += Math.max(1, k - 1)) { const d = near(this.pr(l.line[i])); if (d < best) { best = d; to = l.key.split('|')[0].split('>')[1]; } } }
+    return to ? { stop: to } : null;
+  }
   pick(x, y) {
     const near = (p, r) => p && p[2] > 0 && Math.hypot(p[0] - x, p[1] - y) < r;
+    if (this.marks) { const m = this.marks.find(m => near(this.pr(m.v), 14)); return m ? { mark: m.key } : null; }
+    if (this.route?.live) return this.pickLive(x, y);
     const f = this.spots?.find(s => near(s.p, 12)); if (f) return { fault: f.f };
     const n = this.shown?.find(s => near(s.p, 11)); if (n) return { node: n.n };
     if (this.bare) return null;
@@ -443,6 +482,7 @@ export class Globe {
       touches.delete(e.pointerId); if (touches.size < 2) pinch = 0;
       // 觸控沒有滑過的動作，改以輕點顯示說明
       if (n === 'pointerup' && e.pointerType === 'touch' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 8) { const b = c.getBoundingClientRect(), h = this.pick(e.clientX - b.left, e.clientY - b.top); this.set(h?.cable ?? null); this.onHover(h, e); }
+      if (n === 'pointerup' && e.pointerType !== 'touch' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) { const b = c.getBoundingClientRect(); this.onClick?.(this.pick(e.clientX - b.left, e.clientY - b.top)); }
       // 以放開前約 80 毫秒的平均速度滑行；停住再放開則不滑
       const a = trail.find(p => e.timeStamp - p[0] < 80), b = trail.at(-1);
       if (drag && n === 'pointerup' && !this.still.matches && a && b && b[0] - a[0] > 8 && e.timeStamp - b[0] < 60) this.vel = [1, 2].map(i => Math.max(-4, Math.min(4, (b[i] - a[i]) / (b[0] - a[0]))));

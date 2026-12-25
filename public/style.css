@@ -53,7 +53,7 @@ a{color:var(--glow)}
 .ic.good{background:var(--good)}.ic.warning{background:var(--warning)}.ic.serious{background:var(--serious)}.ic.critical{background:var(--critical)}.ic.none,.ic.learning{background:var(--ink2)}
 .st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:14px}
 .side{display:flex;flex-direction:column;min-height:0;height:0;min-height:100%}#faults,#specs,#routes,#dnsmap,#svcpath{overflow:auto;min-height:0}
-.tabs{margin-bottom:14px;flex:none}.tabs{flex-wrap:wrap}.tabs button{flex:1 1 76px;padding-inline:4px;white-space:nowrap}
+.tabs{margin-bottom:14px;flex:none}.tabs{flex-wrap:wrap}.tabs button{flex:1 1 66px;padding-inline:4px;white-space:nowrap}
 .route{display:block;width:100%;text-align:left;padding:11px 10px;border-top:1px solid var(--grid)}.route:hover{background:rgba(76,201,255,.07)}.route[aria-pressed=true]{background:rgba(196,140,255,.13);box-shadow:inset 3px 0 #c48cff}
 .route .row{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.route .muted{font-size:13px}
 .segs{font-size:14px;margin:3px 0 0;line-height:1.65}.segs b{font-weight:600}.segs i{font-style:normal;color:var(--glow);padding:0 4px}
@@ -248,3 +248,5 @@ header{position:relative}#blkout td:nth-child(2){white-space:nowrap}
 .gt{display:flex;justify-content:space-between;gap:10px;padding:5px 0 0 58px;font-size:12px;font-variant-numeric:tabular-nums}.gt i{display:inline-block;width:14px;height:0;border-top:2px solid #4cc9ff;vertical-align:middle;margin-right:5px}.gt .kd{width:0;height:10px;border-top:0;border-left:2px solid #ff5558}
 .gl2{list-style:none;margin:10px 0 0;padding:0;font-size:14px}.gl2 li{display:flex;flex-wrap:wrap;gap:2px 14px;padding:4px 0;border-top:1px solid var(--grid)}
 .entry{display:inline-block;margin-left:8px;padding:0 6px;font-size:12px;border:1px solid #ffb020;color:#ffcf70;white-space:nowrap}.rep{font-size:13px;color:var(--ink)}
+#live,#outages{overflow:auto;min-height:0}.lv{list-style:none;margin:0;padding:0}.lv li{display:flex;gap:8px;align-items:flex-start;padding:5px 0;font-size:14px;line-height:1.45}.lv li>span:nth-last-child(2){flex:1;min-width:0;overflow-wrap:anywhere}.lv .num{white-space:nowrap}.lost{border-top:1px solid var(--grid);padding:11px 10px}
+.mk{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:#ff5558}.mk.partial{background:#fbb315}.mk.plan{background:none;border:2px solid #7f9bad}
