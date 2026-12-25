@@ -37,6 +37,7 @@ const THEMES = { classic: CLASSIC, holo: HOLO,
   aurora: { land: '#2f2d66', coast: '#9185ea', sea: ['#17163c', '#121130', '#0c0b22'], bg: '#0c0b22', ok: '#7df0d0', dom: '#cbe86b', w0: '#7df0d0', w1: '#7fb8ff', w2: '#a89bff', w3: '#f0a3e0', w4: '#cbe86b', other: 'rgba(160,150,235,.26)', grid: 'rgba(170,160,235,.11)', glow: '#7df0d0', halo: ['125,240,208', '167,110,255', .5, .28], veil: 'rgba(12,11,34,.85)' },
   radar: { land: '#0b3a1e', coast: '#2f9c57', sea: ['#04160b', '#031008', '#020a05'], bg: '#020a05', ok: '#4dff88', dom: '#c3ea62', w0: '#4dff88', w1: '#c3ea62', w2: '#5fd7c4', w3: '#2fbf6f', w4: '#d6ffb0', other: 'rgba(77,255,136,.2)', grid: 'rgba(77,255,136,.13)', plan: '#7fa98b', glow: '#4dff88', ink: '#d2ffdd', port: '#8fe0aa', halo: ['77,255,136', '77,255,136', .3, .08], veil: 'rgba(2,10,5,.85)', spark: '#d2ffdd' },
   blueprint: { land: 'rgba(165,205,250,.2)', coast: '#c4defa', sea: ['#0d3d7a', '#0c376f', '#0a3063'], bg: '#0a2f5e', ok: '#ffffff', dom: '#8ff0b8', w0: '#ffffff', w1: '#8fe3ff', w2: '#c9b8ff', w3: '#8ff0b8', w4: '#ffd0ec', other: 'rgba(190,215,250,.3)', grid: 'rgba(190,220,255,.2)', plan: '#9db9da', cut: '#ff8783', partial: '#ffc83d', glow: '#a5e4ff', ink: '#ffffff', port: '#d3e4f7', halo: ['165,205,250', '165,205,250', .16, .03], veil: 'rgba(8,36,74,.88)', spark: '#ffffff' },
+  rgb: { land: '#20222f', coast: '#8f93b5', sea: ['#0e0f17', '#0a0a11', '#07070c'], bg: '#07070c', ok: '#5ff0ff', dom: '#8dff7a', w0: '#5ff0ff', w1: '#8f8cff', w2: '#ff7ad9', w3: '#8dff7a', w4: '#c9d0ff', other: 'rgba(160,165,205,.22)', grid: 'rgba(170,175,215,.09)', glow: '#5ff0ff', ink: '#f7f7fa', halo: ['150,150,190', '150,150,190', .12, .02], veil: 'rgba(5,5,8,.86)' },
   ink: { land: '#1e1e1e', coast: '#6a6a6a', sea: ['#0a0a0a', '#060606', '#030303'], bg: '#000', ok: '#dcdcdc', dom: '#8c8c8c', w0: '#ffffff', w1: '#c9c9c9', w2: '#8a8a8a', w3: '#a8a8a8', w4: '#b5b5b5', other: 'rgba(255,255,255,.15)', grid: 'rgba(255,255,255,.07)', plan: '#7a7a7a', glow: '#ffffff', ink: '#f3f3f3', port: '#bdbdbd', halo: ['255,255,255', '255,255,255', .14, .03], veil: 'rgba(0,0,0,.88)', spark: '#ffffff' } };
 const C = { ...CLASSIC };
 const LEVEL = { ok: '#35d07f', partial: '#fbb315', degraded: '#f18a59', down: '#ff5558', learning: '#8aa3b3' };
@@ -182,6 +183,34 @@ export class Globe {
     for (const k of [.25, .5, .75]) { g.moveTo(X + r * k, Y); g.arc(X, Y, r * k, 0, 7); } g.moveTo(X - r, Y); g.lineTo(X + r, Y); g.moveTo(X, Y - r); g.lineTo(X, Y + r); g.stroke();
     if (!still) { const a = t / 900 % (2 * Math.PI), q = g.createConicGradient(a, X, Y); q.addColorStop(0, 'rgba(77,255,136,0)'); q.addColorStop(.8, 'rgba(77,255,136,0)'); q.addColorStop(1, 'rgba(77,255,136,.3)'); g.globalAlpha = 1; g.fillStyle = q; g.fillRect(0, 0, w, h); g.globalAlpha = .7; g.beginPath(); g.moveTo(X, Y); g.lineTo(X + Math.cos(a) * r, Y + Math.sin(a) * r); g.stroke(); }
     g.restore();
+  }
+  /** 極光風格：球緣外起伏的光幕，畫在地球後方 */
+  drawCurtain(g, t, still) {
+    const { w, h, R } = this, X = w / 2, Y = h / 2; if (R > Math.hypot(w, h) / 2) return;
+    const s = still ? 3 : t / 1000; g.globalCompositeOperation = 'lighter';
+    [['70,245,190', .5, .30, 1], ['130,85,255', .42, .42, -.8], ['245,90,200', .28, .5, .6]].forEach(([c, al, tall, dir], n) => {
+      const q = g.createRadialGradient(X, Y, R * .98, X, Y, R * (1 + tall)); q.addColorStop(0, `rgba(${c},${al})`); q.addColorStop(.3, `rgba(${c},${al * .4})`); q.addColorStop(1, `rgba(${c},0)`);
+      g.beginPath(); for (let i = 0; i <= 120; i++) { const a = i * Math.PI / 60, k = .5 + .28 * Math.sin(a * 3 + s * .9 * dir + n * 2) + .22 * Math.sin(a * 7 - s * 1.5 * dir + n), r = R * (1 + tall * Math.max(.04, k)); g[i ? 'lineTo' : 'moveTo'](X + r * Math.cos(a), Y + r * Math.sin(a)); }
+      g.closePath(); g.fillStyle = q; g.fill();
+    });
+    g.globalCompositeOperation = 'source-over';
+  }
+  /** 掃過地圖的色光；亮度壓低，不影響判讀障礙的顏色 */
+  drawWash(g, t, still, rgb) {
+    const { w, h, R } = this, X = w / 2, Y = h / 2, s = still ? 2 : t / 1000;
+    g.save(); g.beginPath(); g.arc(X, Y, R, 0, 7); g.clip(); g.globalCompositeOperation = 'lighter';
+    if (rgb) { const o = (s / 5) % 1, q = g.createLinearGradient(-w * o, 0, w * (2 - o), h * .35); for (let i = 0; i <= 12; i++) q.addColorStop(i / 12, `hsla(${i * 60 % 360},100%,50%,.12)`); g.fillStyle = q; g.fillRect(0, 0, w, h); }
+    else for (const [c, a, b, p] of [['60,240,180', .5, .37, 0], ['140,90,255', .41, .53, 2.1], ['240,85,195', .33, .45, 4]]) { // 斜向的長條光帶來回擺動
+      const x = X + Math.sin(s * a + p) * w * .5, y = Y + Math.cos(s * b + p) * h * .22, r = Math.max(w, h) * .55, q = g.createRadialGradient(0, 0, 0, 0, 0, r); q.addColorStop(0, `rgba(${c},.34)`); q.addColorStop(1, `rgba(${c},0)`);
+      g.save(); g.translate(x, y); g.rotate(.35 + Math.sin(s * .3 + p) * .25); g.scale(.34, 1.2); g.fillStyle = q; g.fillRect(-r, -r, 2 * r, 2 * r); g.restore();
+    }
+    g.restore();
+  }
+  /** RGB 風格：繞著球緣轉的彩虹光圈 */
+  drawRainbow(g, t, still) {
+    const { w, h, R } = this, X = w / 2, Y = h / 2; if (R > Math.hypot(w, h) / 2) return;
+    const q = g.createConicGradient(still ? 0 : t / 900 % (2 * Math.PI), X, Y); for (let i = 0; i <= 12; i++) q.addColorStop(i / 12, `hsl(${i * 30},100%,58%)`);
+    g.strokeStyle = q; for (const [wd, al] of [[54, .07], [34, .11], [18, .2], [5, 1]]) { g.lineWidth = wd; g.globalAlpha = al; g.beginPath(); g.arc(X, Y, R + 2, 0, 7); g.stroke(); } g.globalAlpha = 1;
   }
   /** 藍圖風格：球緣外的角度刻度 */
   drawTicks(g) {
@@ -443,9 +472,9 @@ export class Globe {
     this.repaint = false;
     const g = this.cx, still = this.still.matches;
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height);
-    if (this.holo || this.style === 'aurora') { g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); this.drawBack(g, t, still); g.setTransform(1, 0, 0, 1, 0, 0); }
+    if (this.holo || this.style === 'aurora' || this.style === 'rgb') { g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); if (this.style === 'rgb') this.drawRainbow(g, t, still); else this.drawBack(g, t, still); if (this.style === 'aurora') this.drawCurtain(g, t, still); g.setTransform(1, 0, 0, 1, 0, 0); }
     g.drawImage(this.layer, 0, 0); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    if (this.holo) this.drawHolo(g, t, still); if (this.style === 'radar') this.drawRadar(g, t, still);
+    if (this.holo) this.drawHolo(g, t, still); if (this.style === 'radar') this.drawRadar(g, t, still); if (this.style === 'aurora' || this.style === 'rgb') this.drawWash(g, t, still, this.style === 'rgb');
     if (this.hot) { const c = this.mine.find(x => x.id === this.hot); g.beginPath(); for (const l of c.v) this.path(g, l); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     if (this.route) this.drawRoute(g, t, still);
     if (this.sky) this.drawSky(g);
@@ -455,18 +484,21 @@ export class Globe {
     if (!still && !this.bare) {
       const speed = Math.min(9, 5 / this.z), gap = Math.max(1.6, 16 / this.z);
       const halo = new Path2D(), core = new Path2D(), W = this.w, H = this.h; // 合併成兩次填色
+      const hues = this.style === 'rgb' && Array.from({ length: 12 }, () => new Path2D()); // 光點依畫面位置變色，像燈條一樣掃過；紅、黃留給障礙
       const tail = this.holo ? [new Path2D(), new Path2D(), new Path2D()] : null, back = Math.min(1.1, .9 / this.z);
       const at = (f, d) => { let lo = 0, hi = f.len.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; f.len[m] <= d ? lo = m : hi = m; } const k = (d - f.len[lo]) / (f.len[hi] - f.len[lo] || 1), a = f.line[lo], b = f.line[hi]; return this.pr([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]); };
       for (const f of this.flow) {
         if (['plan', 'partial', 'cut'].includes(this.status[f.c.id]) || (this.focus ? f.c.id !== this.focus : this.route)) continue;
         for (let d = (t / 1000 * speed + f.seed * gap) % gap; d < f.total; d += gap) {
           const p = at(f, d);
+          if (hues) { if (p[2] > 0 && p[0] > -4 && p[1] > -4 && p[0] < W + 4 && p[1] < H + 4) { const k = hues[Math.floor((((p[0] / W - t / 2500) % 1 + 1) % 1) * 12)], r = this.pr2(at, f, d, back * 2.4); k.moveTo(p[0], p[1]); k.lineTo(r[0], r[1]); } continue; }
           if (p[2] > 0 && p[0] > -4 && p[1] > -4 && p[0] < W + 4 && p[1] < H + 4) { halo.moveTo(p[0] + 3.6, p[1]); halo.arc(p[0], p[1], 3.6, 0, 7); core.moveTo(p[0] + 1.4, p[1]); core.arc(p[0], p[1], 1.4, 0, 7);
             if (tail) { let q = p; for (let j = 0; j < 3; j++) { const e = d - (j + 1) * back; if (e < 0) break; const r = at(f, e); if (r[2] <= 0) break; tail[j].moveTo(q[0], q[1]); tail[j].lineTo(r[0], r[1]); q = r; } }
           }
         }
       }
       if (tail) { g.strokeStyle = '#d6fffb'; tail.forEach((p, j) => { g.globalAlpha = .85 - j * .3; g.lineWidth = 2.8 - j * .7; g.stroke(p); }); }
+      if (hues) { g.lineCap = 'round'; hues.forEach((p, i) => { g.strokeStyle = `hsl(${95 + i * 20},100%,66%)`; g.lineWidth = 7; g.globalAlpha = .25; g.stroke(p); g.lineWidth = 3; g.globalAlpha = 1; g.stroke(p); }); g.lineCap = 'butt'; }
       g.fillStyle = C.spark; g.globalAlpha = .28; g.fill(halo); g.globalAlpha = 1; g.fill(core);
     }
     if (this.places && !(this.mix && this.z <= 3) && !still && !this.bare && !this.route) { // 自家登陸站輪流發出波紋
@@ -481,6 +513,8 @@ export class Globe {
       g.beginPath(); g.moveTo(p[0] - 2.5, p[1] - 2.5); g.lineTo(p[0] + 2.5, p[1] + 2.5); g.moveTo(p[0] + 2.5, p[1] - 2.5); g.lineTo(p[0] - 2.5, p[1] + 2.5); g.stroke();
     });
   }
+  /** 光點後方 back 處的位置，轉到背面時退回光點本身 */
+  pr2(at, f, d, back) { const r = at(f, Math.max(0, d - back)); return r[2] > 0 ? r : at(f, d); }
   drawRoute(g, t, still) {
     // 拱起的弧可能超出球緣，仍在畫面上可見
     // 可能的海纜區段：虛線往目的地方向流動

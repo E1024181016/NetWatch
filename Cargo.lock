@@ -1362,7 +1362,7 @@ dependencies = [
 
 [[package]]
 name = "netwatch"
-version = "2.21.0"
+version = "2.22.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",

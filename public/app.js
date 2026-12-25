@@ -23,6 +23,7 @@ const root = document.documentElement, STYLES = { // 名稱、說明、縮圖用
   classic: ['經典', '深藍底、準星框面板', '#040a12', '#0e2435', '#8fb0c2', '#4cc9ff'], holo: ['全息', '光格地面、點陣陸地與掃描光', '#02040c', '#0c2140', '#9a7bff', '#3df0ea'],
   day: ['晴日', '淺色介面，白天看得清楚', '#edf2f5', '#ffffff', '#506675', '#00679f'], aurora: ['極光', '圓角半透明面板、流動色光', '#0b0a1c', '#2b2758', '#a89bff', '#7df0d0'],
   radar: ['雷達', '綠色螢光幕、旋轉掃描線', '#010502', '#08200f', '#7fbd91', '#4dff88'], blueprint: ['藍圖', '工程圖紙、白線與角度刻度', '#0a2a54', '#0e3d78', '#b2cdec', '#ffffff'],
+  rgb: ['RGB', '電競燈效，彩虹光沿著邊框流動', '#050507', '#15151d', '#ff5ad0', '#5ff0ff'],
   ink: ['素黑', '純黑底、沒有裝飾，適合 OLED', '#000000', '#1b1b1b', '#8a8a8a', '#ffffff'] };
 const savedStyle = () => { const s = localStorage.getItem('style'); return Object.hasOwn(STYLES, s ?? '') ? s : 'classic'; };
 root.dataset.style = savedStyle();
@@ -1227,8 +1228,8 @@ addEventListener('storage', e => { if (e.key === 'style') { root.dataset.style =
 function useStyle(next) {
   if (next === root.dataset.style) return;
   localStorage.setItem('style', next);
-  // 沒有手動設定過動態效果時，選全息或雷達就一併開啟
-  if (['holo', 'radar'].includes(next) && !localStorage.getItem('motion')) setMotion(true);
+  // 沒有手動設定過動態效果時，選以動畫為主的風格就一併開啟
+  if (['holo', 'radar', 'aurora', 'rgb'].includes(next) && !localStorage.getItem('motion')) setMotion(true);
   const apply = () => { root.dataset.style = next; nameStyle(); globe?.setStyle(next); };
   motion && document.startViewTransition ? document.startViewTransition(apply) : apply();
 }
