@@ -51,6 +51,8 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
             let _d = Done(|| TESTING.store(false, Ordering::SeqCst));
             json_out(200, &match e.test_note() { None => json!({ "webhook": null }), Some(Ok(())) => json!({ "webhook": true }), Some(Err(x)) => json!({ "webhook": false, "error": x }) })
         }
+        (false, "/api/aurora") => json_out(200, &e.aurora(q("auto").is_some())),
+        (false, "/api/storm") => match q("id").and_then(|x| x.parse().ok()) { Some(id) => match e.storm(id) { Ok(v) => json_out(200, &v), Err(x) => err(502, &x) }, None => err(400, "缺少編號") },
         (false, "/api/sats") => json_out(200, &e.sats(q("auto").is_some())),
         (false, "/api/map") => json_out(200, &e.map()),
         (true, "/api/dnscheck") => {

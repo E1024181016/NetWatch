@@ -34,7 +34,7 @@ const C = { ...CLASSIC };
 const LEVEL = { ok: '#35d07f', partial: '#fbb315', degraded: '#f18a59', down: '#ff5558', learning: '#8aa3b3' };
 
 // 三種衛星的顏色
-export const SAT = { starlink: '#4cc9ff', oneweb: '#7dea9a', geo: '#ffcf5c' };
+export const SAT = { starlink: '#4cc9ff', oneweb: '#7dea9a', geo: '#ffcf5c', tw: '#ff8ad8' };
 export const VIEWS = { tw: [121, 24.4, 6.2], asia: [122, 17, 1.02], globe: [150, 18, .46] };
 
 export class Globe {
@@ -425,6 +425,8 @@ export class Globe {
     if (this.holo) this.drawHolo(g, t, still);
     if (this.hot) { const c = this.mine.find(x => x.id === this.hot); g.beginPath(); for (const l of c.v) this.path(g, l); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(); }
     if (this.route) this.drawRoute(g, t, still);
+    if (this.sky) this.drawSky(g);
+    if (this.storms) this.drawStorms(g, t, still);
     if (this.marks) this.drawMarks(g, t, still);
     if (this.sats) this.drawSats(g, still);
     if (!still && !this.bare) {
@@ -517,6 +519,7 @@ export class Globe {
         g.fillStyle = SAT[x.kind]; g.beginPath(); g.arc(x.p[0], x.p[1], x.kind === 'geo' ? 2.4 : 3.4, 0, 7); g.fill();
       }
     }
+    if (S.names) { const used = [H[2] > 0 && H, S.pick != null && this.satAt(F.at(S.pick))].filter(Boolean); F.sats.forEach((s, i) => { if (s.kind !== 'tw' || i === S.pick) return; const p = this.satAt(F.at(i)); if (!p || p[0] < 0 || p[1] < 0 || p[0] > w || p[1] > h) return; g.fillStyle = SAT.tw; g.beginPath(); g.arc(p[0], p[1], 4.2, 0, 7); g.fill(); if (used.some(q => Math.abs(q[0] - p[0]) < 90 && Math.abs(q[1] - p[1]) < 17)) return; used.push(p); this.tag(g, p, s.name); }); }
     if (H[2] > 0) { g.fillStyle = C.bg; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(H[0], H[1], 4.5, 0, 7); g.fill(); g.stroke(); this.tag(g, H, '台灣'); }
     const p = S.pick != null && this.satAt(F.at(S.pick));
     if (p) {
@@ -532,6 +535,39 @@ export class Globe {
     if (S.all) F.sats.forEach((s, i) => S.kinds.has(s.kind) && test(i)); else S.near.forEach(s => test(s.i));
     if (S.pick != null) test(S.pick);
     return id == null ? null : { sat: id };
+  }
+  /** 夜晚的範圍與極光：{sun: [經, 緯], cells: [[經, 緯, 機率]]} */
+  setSky(s) { this.sky = s && { sun: vec(s.sun), cells: s.cells.map(c => [vec(c), c[2]]) }; this.dirty = true; }
+  drawSky(g) {
+    const { e, n, u, R, w, h } = this, X = w / 2, Y = h / 2, s = this.sky.sun, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], x = dot(s, e), y = dot(s, n), z = dot(s, u), r = Math.hypot(x, y) || 1e-6;
+    // 晨昏線在正面是半個橢圓，另一邊沿球緣繞過背光側
+    g.beginPath(); for (let k = 0; k <= 60; k++) { const a = k * Math.PI / 60, c = Math.cos(a), q = Math.sin(a); g[k ? 'lineTo' : 'moveTo'](X + (-y / r * c - x * z / r * q) * R, Y - (x / r * c - y * z / r * q) * R); }
+    const from = Math.atan2(-x, y); for (let k = 1; k <= 60; k++) { const a = from + k * Math.PI / 60; g.lineTo(X + Math.cos(a) * R, Y - Math.sin(a) * R); }
+    g.closePath(); g.fillStyle = 'rgba(0,4,12,.5)'; g.fill();
+    const tone = [[8, '#1f8f6a', .55], [20, '#2fd08c', .7], [45, '#8dffb0', .8], [101, '#ffe27a', .9]], lots = tone.map(() => new Path2D()), size = Math.max(2.5, R * D * 1.25);
+    for (const [v, p] of this.sky.cells) { const q = this.pr(v); if (q[2] <= .02 || q[0] < -9 || q[1] < -9 || q[0] > w + 9 || q[1] > h + 9) continue; const i = tone.findIndex(t => p < t[0]), c = size * (.55 + .45 * q[2]); lots[i].moveTo(q[0] + c, q[1]); lots[i].arc(q[0], q[1], c, 0, 7); }
+    lots.forEach((p, i) => { g.fillStyle = tone[i][1]; g.globalAlpha = tone[i][2]; g.fill(p); }); g.globalAlpha = 1;
+    const T = this.pr(vec([121, 23.8])); if (T[2] > 0) { g.fillStyle = '#fff'; g.beginPath(); g.arc(T[0], T[1], 4, 0, 7); g.fill(); this.tag(g, T, '台灣'); }
+  }
+  /** 颱風路徑：[{name, on, points: [[經, 緯, 顏色, 是否預測]], cone, winds, at, cables, stations, pick}] */
+  setStorms(list) { this.storms = list?.map(s => ({ ...s, points: s.points.map(p => [vec(p), p[2], p[3]]), cone: s.cone.map(r => r.map(vec)), winds: s.winds.map(r => r.map(vec)), at: vec(s.at), cables: s.cables.map(c => ({ own: c.own, v: c.lines.map(l => l.map(vec)) })), stations: s.stations.map(x => [vec(x[0]), x[1]]) })) ?? null; this.dirty = true; }
+  drawStorms(g, t, still) {
+    const trace = (pts, close) => { let pen = false, whole = true; for (const v of pts) { const p = this.pr(v); if (p[2] <= 0) { pen = false; whole = false; continue; } pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; } if (close && whole) g.closePath(); return whole; };
+    g.lineJoin = g.lineCap = 'round';
+    for (const s of this.storms) {
+      for (const own of [false, true]) { g.beginPath(); for (const c of s.cables) if (c.own === own) for (const l of c.v) trace(l); g.strokeStyle = C.ok; g.lineWidth = own ? 1.6 : 1; g.globalAlpha = own ? .75 : .3; g.stroke(); } // 連到台灣的畫得較亮
+      s.winds.forEach((r, i) => { g.beginPath(); if (trace(r, true)) { g.fillStyle = i ? '#ff6b5e' : '#ffd35c'; g.globalAlpha = i ? .16 : .1; g.fill(); } });
+      for (const r of s.cone) { g.beginPath(); const whole = trace(r, true); g.globalAlpha = .13; g.fillStyle = '#fff'; if (whole) g.fill(); g.globalAlpha = .6; g.strokeStyle = '#fff'; g.lineWidth = 1; g.setLineDash([4, 5]); g.stroke(); g.setLineDash([]); }
+      g.globalAlpha = 1; g.lineWidth = 3;
+      for (let i = 1; i < s.points.length; i++) { const b = s.points[i]; g.beginPath(); trace([s.points[i - 1][0], b[0]]); g.strokeStyle = b[1]; g.setLineDash(b[2] ? [3, 7] : []); g.stroke(); } g.setLineDash([]);
+      for (const [v, c, ahead] of s.points) { const p = this.pr(v); if (p[2] <= 0) continue; g.beginPath(); g.arc(p[0], p[1], ahead ? 3.6 : 2.6, 0, 7); g.fillStyle = ahead ? C.bg : c; g.fill(); if (ahead) { g.strokeStyle = c; g.lineWidth = 2; g.stroke(); g.lineWidth = 3; } }
+      for (const [v, name] of s.stations) { const p = this.pr(v); if (p[2] <= 0) continue; g.fillStyle = C.bg; g.strokeStyle = C.glow; g.lineWidth = 2; g.beginPath(); g.arc(p[0], p[1], 4, 0, 7); g.fill(); g.stroke(); if (this.z > 2.4) this.tag(g, p, name); }
+      const p = this.pr(s.at); if (p[2] <= 0) continue;
+      g.save(); g.translate(p[0], p[1]); if (!still) g.rotate(-t / 700); g.strokeStyle = '#fff'; g.lineWidth = 3; // 北半球逆時針旋轉
+      for (const a of [0, Math.PI]) { g.rotate(a); g.beginPath(); g.moveTo(6, 0); g.quadraticCurveTo(12, 6, 9, 14); g.stroke(); g.rotate(-a); }
+      g.beginPath(); g.arc(0, 0, 6, 0, 7); g.fillStyle = s.points.findLast(x => !x[2])?.[1] ?? '#fff'; g.fill(); g.stroke(); g.restore(); this.tag(g, [p[0] + 4, p[1]], s.name);
+    }
+    g.lineCap = 'butt';
   }
   /** 在地球上標示地點：[{key, name, at, tone, live}]，live 會閃動；null 清除 */
   setMarks(list) {
@@ -558,6 +594,7 @@ export class Globe {
     x /= this.k ?? 1; y /= this.k ?? 1;
     const near = (p, r) => p && p[2] > 0 && Math.hypot(p[0] - x, p[1] - y) < r;
     if (this.sats) return this.pickSat(x, y);
+    if (this.storms) { const i = this.storms.findIndex(s => near(this.pr(s.at), 18)); return i < 0 ? null : { storm: this.storms[i].id }; }
     if (this.marks) { const m = this.marks.find(m => near(this.pr(m.v), 14)); return m ? { mark: m.key } : null; }
     if (this.route?.live) return this.pickLive(x, y);
     const f = this.spots?.find(s => near(s.p, 12)); if (f) return { fault: f.f };

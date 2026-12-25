@@ -244,29 +244,34 @@ pub fn fetch_outages(old: Option<(&Value, i64)>) -> Res {
 
 // ---------- 衛星軌道 ----------
 const SAT_COLS: [&str; 8] = ["EPOCH", "MEAN_MOTION", "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER", "MEAN_ANOMALY", "BSTAR"];
-/// 只留推算位置需要的欄位
-pub fn parse_sats(csv: &str) -> Result<String, String> {
+/// 台灣的衛星以目錄編號辨認，名稱與說明在 public/twsats.js
+pub const TW_SATS: [&str; 29] = ["42920", "44343", "44349", "44350", "44351", "44353", "44358", "58017", "60530", "60535", "62619", "62684", "64589", "66666", "66679", "66741", "66766", "66770", "68433", "68456", "68474", "68481", "68980", "68990", "69000", "69880", "69916", "101134", "101135"];
+/// 從全部現役衛星挑出要顯示的，分成四類，只留推算位置需要的欄位
+pub fn parse_sats(csv: &str) -> Res {
     let bad = || String::from("格式已變更");
     let mut rows = csv.lines();
     let head: Vec<&str> = rows.next().ok_or_else(bad)?.trim().split(',').collect();
     if head.first() != Some(&"OBJECT_NAME") { return Err(bad()); }
-    let at: Vec<usize> = SAT_COLS.iter().map(|c| head.iter().position(|h| h == c)).collect::<Option<_>>().ok_or_else(bad)?;
-    let mut out = String::with_capacity(csv.len() / 2);
+    let col = |c: &str| head.iter().position(|h| *h == c).ok_or_else(bad);
+    let at: Vec<usize> = SAT_COLS.iter().map(|c| col(c)).collect::<Result<_, _>>()?;
+    let (id, n, e) = (col("NORAD_CAT_ID")?, col("MEAN_MOTION")?, col("ECCENTRICITY")?);
+    let mut out: [String; 4] = Default::default();
     for r in rows {
         let f: Vec<&str> = r.trim().split(',').collect();
         if f.len() != head.len() { continue; }
-        out.push_str(f[0].trim_matches('"'));
-        for &i in &at { out.push(','); out.push_str(f[i]); }
-        out.push('\n');
+        let name = f[0].trim_matches('"');
+        let v = |i: usize| f[i].parse::<f64>().unwrap_or(0.0);
+        let (k, name) = if TW_SATS.contains(&f[id]) { (3, f[id]) } else if name.starts_with("STARLINK") { (0, name) } else if name.starts_with("ONEWEB") { (1, name) } else if (0.97..1.03).contains(&v(n)) && v(e) < 0.1 { (2, name) } else { continue };
+        out[k].push_str(name);
+        for &i in &at { out[k].push(','); out[k].push_str(f[i]); }
+        out[k].push('\n');
     }
-    if out.is_empty() { Err(bad()) } else { Ok(out) }
+    if out[..3].iter().any(|x| x.is_empty()) { return Err(bad()); }
+    let [a, b, c, d] = out;
+    Ok(json!({ "starlink": a, "oneweb": b, "geo": c, "tw": d }))
 }
 /// CelesTrak 要求只抓需要的、每次更新只抓一次，遇到錯誤就停止，不可反覆重試
-pub fn fetch_sats() -> Res {
-    let kinds = ["starlink", "oneweb", "geo"]; // 對方忙碌時光是回應就要等十幾秒，同時抓比較快
-    let got = par(&kinds, |g| get_text(&format!("https://celestrak.org/NORAD/elements/gp.php?GROUP={g}&FORMAT=csv"), 120).and_then(|t| parse_sats(&t)));
-    kinds.iter().zip(got).map(|(g, r)| Ok((g.to_string(), json!(r?)))).collect::<Result<serde_json::Map<_, _>, String>>().map(Value::Object)
-}
+pub fn fetch_sats() -> Res { parse_sats(&get_text("https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv", 120)?) }
 
 // ---------- 由「距某地約 N 公里」推估障礙位置 ----------
 pub fn km(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -335,7 +340,13 @@ mod tests {
     fn sats() {
         let h = "OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,CLASSIFICATION_TYPE,NORAD_CAT_ID,ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT\r\n";
         let r = "STARLINK-1008,2019-074B,2026-12-25T05:26:41.610336,15.74209090,.00039973,53.1421,215.1578,114.2537,245.8900,0,U,44714,999,39410,.98132793E-3,.145772E-2,0\r\n";
-        assert_eq!(parse_sats(&format!("{h}{r}壞掉的一行\r\n")).unwrap(), "STARLINK-1008,2026-12-25T05:26:41.610336,15.74209090,.00039973,53.1421,215.1578,114.2537,245.8900,.98132793E-3\n");
+        let s = |name: &str, n: &str, id: &str| r.replace("STARLINK-1008", name).replace("15.74209090", n).replace("44714", id);
+        let v = parse_sats(&format!("{h}{r}壞掉的一行\r\n{}{}{}{}", s("ONEWEB-0012", "13.1", "44057"), s("HIMAWARI-9", "1.0027", "41836"), s("FORMOSAT-5", "14.5", "42920"), s("ISS (ZARYA)", "15.5", "25544"))).unwrap();
+        assert_eq!(v["starlink"], "STARLINK-1008,2026-12-25T05:26:41.610336,15.74209090,.00039973,53.1421,215.1578,114.2537,245.8900,.98132793E-3\n");
+        assert_eq!(["oneweb", "geo", "tw"].map(|k| st(&v, k).split(',').next().unwrap().to_string()), ["ONEWEB-0012", "HIMAWARI-9", "42920"], "台灣的衛星以編號表示，其他低軌衛星不收");
+        let js = include_str!("../public/twsats.js");
+        assert_eq!(js.lines().filter(|l| l.matches('|').count() == 4 && !l.starts_with("export")).count(), TW_SATS.len());
+        assert!(TW_SATS.iter().all(|x| js.contains(&format!("{x}|"))), "兩邊的名單要一致");
         assert!(parse_sats("GP data has not updated since your last download").is_err());
         assert!(parse_sats(h).is_err());
     }

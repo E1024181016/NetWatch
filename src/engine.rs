@@ -12,7 +12,7 @@ use crate::settings::Settings;
 use crate::tables::{self as T, get};
 use crate::traffic::{self, Usage};
 use crate::util::{lock, now, par, secs, DAY};
-use crate::{log, os, sources, update};
+use crate::{log, os, skywx, sources, update};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -79,14 +79,14 @@ fn logo(id: Option<&str>) -> Option<&str> { id.filter(|i| crate::http::has_icon(
 fn bare(ip: &str) -> &str { ip.split('%').next().unwrap_or(ip) }
 fn rank(l: &str) -> u8 { match l { "warning" => 1, "serious" => 2, "critical" => 3, _ => 0 } }
 fn seg_view(s: &[Segment]) -> Vec<Value> { s.iter().map(|s| json!({ "org": s.org, "places": s.places, "icon": logo(get(T::ORG_ICON, &s.org)) })).collect() }
-fn arr(v: &Value) -> &[Value] { v.as_array().map_or(&[], |a| a) }
-fn st<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
+pub(crate) fn arr(v: &Value) -> &[Value] { v.as_array().map_or(&[], |a| a) }
+pub(crate) fn st<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 #[cfg(target_os = "android")]
 fn mobile() -> Value { json!({ "net": os::net().map(|n| n.name), "metered": os::metered(), "background": os::BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) }) }
 #[cfg(not(target_os = "android"))]
 fn mobile() -> Value { Value::Null }
 fn capacity(id: &str) -> Value { json!(get(T::CAPACITY, id).map(|(t, more, old, src)| json!({ "tbps": t, "more": more, "old": old, "src": src }))) }
-const SOURCES: [&str; 10] = ["sats", "outages", "clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
+const SOURCES: [&str; 13] = ["space", "aurora", "storms", "sats", "outages", "clouds", "update", "cables", "faults", "maintenance", "ioda", "blocklist", "tpix"];
 /// 地圖已移除的舊海纜
 const APCN2: [&str; 5] = ["jp", "kr", "cn", "hk", "sg"];
 
@@ -142,6 +142,11 @@ impl Engine {
         self.repeat("全球斷網", 9, 900, |e| if !os::metered() || e.stale("outages", DAY / 4) {
             let old = lock(&e.m).src.get("outages").and_then(|s| Some((s.data.clone()?, s.ts?)));
             e.refresh("outages", || sources::fetch_outages(old.as_ref().map(|o| (&*o.0, o.1))));
+        });
+        self.repeat("太空天氣", 11, 900, |e| if !os::metered() || e.stale("space", DAY / 8) { e.refresh("space", skywx::fetch_space); });
+        self.repeat("颱風", 13, 3600, |e| if !os::metered() || e.stale("storms", DAY / 4) {
+            let old = Self::data(&lock(&e.m), "storms");
+            e.refresh("storms", || skywx::fetch_storms(old.as_deref()));
         });
         self.repeat("維修公告", 4, 1800, |e| { e.refresh("maintenance", sources::fetch_maintenance); });
         self.repeat("TPIX", 4, 300, |e| { e.refresh("tpix", traffic::fetch_tpix); });
@@ -584,13 +589,34 @@ impl Engine {
             Err(e) => { log!("來源 {k} 更新失敗：{e}"); lock(&self.m).src.entry(k).or_default().error = Some(e); None }
         }
     }
+    /// 極光分布約 900 KB，有人要看時才抓，半小時內不重抓
+    pub fn aurora(&self, auto: bool) -> Value {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _g = lock(&ONE);
+        if self.stale("aurora", 1_800_000) && os::online() && !(auto && os::metered()) { self.refresh("aurora", skywx::fetch_aurora); }
+        let m = lock(&self.m);
+        let s = m.src.get("aurora");
+        json!({ "error": s.and_then(|s| s.error.clone()), "data": s.and_then(|s| s.data.as_deref()) })
+    }
+    /// 颱風路徑；已結束的只抓一次
+    pub fn storm(&self, id: i64) -> Result<Value, String> {
+        let d = Self::data(&lock(&self.m), "storms").ok_or("尚未取得颱風清單")?;
+        let s = arr(&d["list"]).iter().find(|s| s["id"] == id).ok_or("沒有這個颱風")?;
+        if s["on"] == true { if let Some(t) = d["tracks"].get(id.to_string()) { return Ok(t.clone()); } }
+        let key = format!("storm:{id}");
+        if let Some((v, _)) = self.db.get::<Value>(&key) { return Ok(v); }
+        let v = skywx::fetch_track(id)?;
+        if s["on"] != true && now() - s["to"].as_i64().unwrap_or(0) > 7 * DAY { self.db.set(&key, &v); }
+        Ok(v)
+    }
     /// 衛星軌道：有人要看時才抓，一天一次。對方拒絕後 2 小時內不再嘗試；auto 為自動播放，行動數據下不抓
     /// 在背景下載，busy 表示還在下載；有舊資料時先回傳舊的
     pub fn sats(self: &Arc<Self>, auto: bool) -> Value {
         use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
         static BUSY: AtomicBool = AtomicBool::new(false);
         let wait = self.db.get::<i64>("sats:wait").map_or(0, |x| x.0);
-        if self.stale("sats", DAY) && now() > wait && os::online() && !(auto && os::metered()) && !BUSY.swap(true, SeqCst) {
+        let old = Self::data(&lock(&self.m), "sats").is_some_and(|d| !d["tw"].is_string()); // 2.18.0 存下的資料沒有台灣的衛星
+        if (old || self.stale("sats", DAY)) && now() > wait && os::online() && !(auto && os::metered()) && !BUSY.swap(true, SeqCst) {
             let e = self.clone();
             std::thread::spawn(move || {
                 struct Done;
@@ -677,9 +703,9 @@ impl Engine {
         (blocking["list"], blocking["listSrc"]) = (json!(data("blocklist")), src("blocklist"));
         for (k, v) in [
             ("version", json!(env!("CARGO_PKG_VERSION"))), ("now", json!(now())), ("interval", json!(self.set().probe(&self.cfg))), ("events", json!(events)),
-            ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("outages", json!(data("outages"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
+            ("faults", json!(data("faults"))), ("maintenance", json!(data("maintenance"))), ("ioda", json!(data("ioda"))), ("outages", json!(data("outages"))), ("space", json!(data("space"))), ("storms", json!(data("storms"))), ("routes", Value::Object(routes)), ("blocking", blocking), ("dnsPaths", json!(dns_paths)),
             ("traffic", json!({ "tpix": tp, "tpixError": tpix.and_then(|s| s.error.as_ref()), "pc": pc })), ("services", json!(m.svc_view)), ("localFault", json!(m.local_fault)), ("cables", json!(cables)),
-            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "outages": src("outages"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("wall", json!(on_desk())), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
+            ("sources", json!({ "faults": src("faults"), "maintenance": src("maintenance"), "ioda": src("ioda"), "outages": src("outages"), "space": src("space"), "storms": src("storms"), "cables": src("cables") })), ("mobile", mobile()), ("update", json!(self_update)), ("wall", json!(on_desk())), ("mini", json!(self.desk.get().map(|_| self.mini_on.load(std::sync::atomic::Ordering::SeqCst)))), ("urls", json!({ "fault": sources::FAULT, "maintenance": sources::MAINTENANCE })),
         ] { o[k] = v; }
         o
     }

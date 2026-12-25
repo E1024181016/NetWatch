@@ -19,6 +19,7 @@ mod routes;
 mod services;
 mod settings;
 mod sources;
+mod skywx;
 mod speed;
 mod stats;
 mod tables;

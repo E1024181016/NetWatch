@@ -45,7 +45,7 @@ export function sgp4({ n, e, i, node, peri, m, bstar }) {
 /** 格林威治平恆星時（弧度） */
 export function gmst(ms) { const d = ms / 86400000 - 10957.5, c = d / 36525; return ((280.46061837 + 360.98564736629 * d + .000387933 * c * c) % 360) * D; }
 
-export const KINDS = { starlink: 'Starlink', oneweb: 'OneWeb', geo: '同步衛星' };
+export const KINDS = { starlink: 'Starlink', oneweb: 'OneWeb', geo: '同步衛星', tw: '台灣衛星' };
 export const LOW = 25; // 仰角高於此值才算在上空，低於這個角度通常會被建築或地形擋住
 const STEP = 10000, BLOCK = 300;
 /** 解析後端精簡過的文字：名稱,時間,每日圈數,離心率,傾角,升交點,近地點,平近點角,阻力 */

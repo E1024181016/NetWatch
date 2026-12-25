@@ -2,6 +2,8 @@ import { Globe, VIEWS } from './globe.js';
 import { cableSegment } from './cablepath.js';
 import { network } from './wayfind.js';
 import { Player, playlist } from './show.js';
+import * as WX from './skywx.js';
+import { TW } from './twsats.js';
 import { Fleet, KINDS, KM, compass, leaves, look, parse, place } from './orbit.js';
 import { CENTER, byPlace, countryName } from './world.js';
 const $ = s => document.querySelector(s);
@@ -46,7 +48,7 @@ async function loadState() {
   document.querySelectorAll('[data-pc]').forEach(x => x.textContent = PC());
   $('#labtabs [data-b=apps]').hidden = $('#tabs [data-p=live]').hidden = !!m; $('#bgpanel').hidden = !m; if (m) { $('#bg').setAttribute('aria-pressed', m.background); $('#bg').textContent = m.background ? '已開啟' : '已關閉'; }
   $('#meta').textContent = `${m ? `${m.net ?? '沒有網路'}　` : ''}${m && state.gateway?.ok !== false ? '' : `閘道 ${state.gateway?.ip ?? '未知'} ${state.gateway?.ok === false ? '無 ping 回應' : state.gateway?.ok ? '正常' : ''}　`}更新於 ${new Date(state.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
-  renderFaults(); renderSpecs(); renderDnsMap(); renderRoutes(); renderOutages(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderMine(); renderRegions(); paintCables();
+  renderFaults(); renderSpecs(); renderDnsMap(); renderRoutes(); renderOutages(); renderSpace(); renderStorms(); renderServices(); renderSvcPath(); renderTraffic(); renderNav(); renderDns(); renderBlocking(); renderSide(); renderMine(); renderRegions(); paintCables();
 }
 
 // ---------- 更新 ----------
@@ -100,7 +102,7 @@ const tint = id => { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0
 /** 只有海纜障礙與海纜規格會換國家，路由、DNS 與路徑追蹤一律以台灣為準 */
 function applyNation(fly) {
   const on = abroadNow() && ['faults', 'specs'].includes(side), all = worldOn() && !fly;
-  $('#maptitle').textContent = { faults: `${nationName(nation)}海纜`, specs: `${nationName(nation)}海纜`, routes: '對外路由', dnsmap: '對外 DNS', svcpath: '路徑追蹤', live: '即時連線', outages: '全球斷網', sats: '衛星' }[side];
+  $('#maptitle').textContent = { faults: `${nationName(nation)}海纜`, specs: `${nationName(nation)}海纜`, routes: '對外路由', dnsmap: '對外 DNS', svcpath: '路徑追蹤', live: '即時連線', outages: '全球斷網', sats: '衛星', space: '太空天氣', storms: '颱風與海纜' }[side];
   if (all) $('#maptitle').textContent = '全球海纜';
   $('#okword').previousElementSibling.classList.toggle('all', all);
   $('#okword').textContent = all ? '沒有通報或沒有資料（顏色只用來區分）' : on ? '沒有通報或沒有資料' : '無通報障礙';
@@ -294,7 +296,8 @@ function drawRoute(fly) {
   const cuts = (state.faults?.faults ?? []).filter(f => f.kind === 'cut' && f.mapId).map(f => f.mapId).sort(); if (cuts.join() !== cutKey) { cutKey = cuts.join(); cutNow = new Set(cuts); }
   globe.focusCable(side === 'specs' || worldOn() ? pickedCable : null, (abroadNow() ? nationCable(pickedCable) : cur()?.cables.find(c => c.id === pickedCable))?.points);
   globe.showCables(!bare(side)); globe.setMarks(side === 'outages' ? outageMarks() : null); drawSats();
-  if (side === 'sats') return globe.setRoutes(null);
+  drawSpace(); drawStorms();
+  if (['sats', 'space', 'storms'].includes(side)) return globe.setRoutes(null);
   if (side === 'live') return drawLive(fly);
   if (side === 'svcpath') return drawSvc(fly);
   if (side === 'dnsmap') return drawDns(fly);
@@ -489,7 +492,7 @@ function pickOutage(cc) { outSel = outSel === cc ? null : cc; renderOutages(); o
 $('#outages').addEventListener('click', e => { const b = e.target.closest('[data-out]'); if (b) pickOutage(b.dataset.out); });
 // ---------- 衛星 ----------
 const SKY = [121, 23.8]; // 台灣中央
-let fleet = null, satTs = 0, satErr = null, satBusy = false, satTry = 0, satAll = false, satKinds = new Set(['starlink', 'oneweb']), satSel = null, satUp = [], satHtml = '';
+let fleet = null, satTs = 0, satErr = null, satBusy = false, satTry = 0, satAll = false, satKinds = new Set(['starlink', 'oneweb', 'tw']), satTw = false, satSel = null, satUp = [], satHtml = '';
 /** 有人要看時才向後端索取；後端一天最多抓一次。auto 為自動播放 */
 let satTimer = null;
 async function loadSats(auto, again) {
@@ -498,7 +501,7 @@ async function loadSats(auto, again) {
   try {
     const r = await api('/api/sats' + (auto ? '?auto=1' : ''));
     satErr = r.error && (/HTTP 4/.test(r.error) ? `來源暫時拒絕下載（${r.error}），通常是同一個網路短時間內已下載過，約 2 小時後可再試` : r.error);
-    if (r.data && r.ts !== satTs) { const was = fleet?.sats[satSel]?.name; fleet = new Fleet(Object.entries(r.data).flatMap(([k, v]) => parse(v, k))); satTs = r.ts; satSel = was ? fleet.sats.findIndex(s => s.name === was) : null; if (satSel < 0) satSel = null; }
+    if (r.data && r.ts !== satTs) { const was = fleet?.sats[satSel]?.name; fleet = new Fleet(Object.entries(r.data).flatMap(([k, v]) => parse(v, k)).map(s => s.kind === 'tw' && TW.has(s.name) ? { ...s, tw: TW.get(s.name), name: TW.get(s.name).name } : s)); satTs = r.ts; satSel = was ? fleet.sats.findIndex(s => s.name === was) : null; if (satSel < 0) satSel = null; }
     more = r.busy; if (more) satTimer = setTimeout(loadSats, fleet ? 20000 : 3000, auto, true);
     if (!r.data && !satErr && !more) satErr = auto ? '使用行動數據，暫不下載' : '目前無法下載';
   } catch (x) { satErr = x.message; }
@@ -512,18 +515,19 @@ let satOrbit = null;
 function drawSats() {
   if (!globe) return;
   if (side !== 'sats' || !fleet) { if (globe.sats) globe.setSats(null); return; }
-  const show = !!player, kinds = show ? new Set(Object.keys(KINDS)) : satKinds, pick = show ? null : satSel;
+  const show = !!player, kinds = show ? new Set(Object.keys(KINDS)) : satTw ? ONLY_TW : satKinds, pick = show ? null : satSel;
   if (pick == null) satOrbit = null; else if (satOrbit?.i !== pick || Date.now() - satOrbit.at > 6e4) satOrbit = { i: pick, at: Date.now(), line: satPath(pick) };
-  globe.setSats({ fleet, all: show || satAll, kinds, near: satUp, pick, home: SKY, orbit: satOrbit?.line, ring: satRing, linked: pick != null && satUp.some(x => x.i === pick) });
+  globe.setSats({ fleet, all: show || satAll || satTw, names: !show && satTw, kinds, near: satUp, pick, home: SKY, orbit: satOrbit?.line, ring: satRing, linked: pick != null && satUp.some(x => x.i === pick) });
 }
-const seeSats = () => globe?.goto(satAll ? [121, 14, .4] : satKinds.has('starlink') || satKinds.has('oneweb') ? [121, 21, 1.35] : [121, 8, .33]);
+const ONLY_TW = new Set(['tw']);
+const seeSats = () => globe?.goto(satTw ? [121, 18, .42] : satAll ? [121, 14, .4] : satKinds.has('starlink') || satKinds.has('oneweb') ? [121, 21, 1.35] : [121, 8, .33]);
 function satTick(force) {
   if (side !== 'sats' || !fleet || (document.hidden && !force)) { if (force) renderSats(); return; }
-  fleet.tick(Date.now()); satUp = fleet.above(SKY, player ? new Set(Object.keys(KINDS)) : satKinds); renderSats(); drawSats(); if (globe) globe.repaint = true;
+  fleet.tick(Date.now()); satUp = fleet.above(SKY, player ? new Set(Object.keys(KINDS)) : satTw ? ONLY_TW : satKinds); renderSats(); drawSats(); if (globe) globe.repaint = true;
 }
 function satDetail(i) {
   const s = fleet.sats[i], v = fleet.at(i), l = look(SKY, v), T = 1440 / s.n, up = l.up >= 25, left = up && s.kind !== 'geo' ? leaves(s, SKY, Date.now()) : null, a = 331.25 * T ** (2 / 3); // 半長軸（公里）
-  const rows = [['離地高度', `${satKm(v).toLocaleString()} 公里`], ['速度', `每秒 ${(2 * Math.PI * a / T / 60).toFixed(1)} 公里`], ['繞地球一圈', T > 1000 ? `${(T / 60).toFixed(1)} 小時` : `${T.toFixed(0)} 分鐘`], ['從台灣看', l.up > 0 ? `${compass(l.dir)}方，仰角 ${l.up.toFixed(0)}°` : '在地平線下'], ...(up ? [['距離台灣', `${Math.round(l.km).toLocaleString()} 公里`], ['經它來回至少', `約 ${ms(l.km * 4 / 299.792)}`], ['離開上空', s.kind === 'geo' ? (l.up >= 25 && Math.abs(s.i) < 1 ? '固定不動' : '緩慢擺動') : left ? `約 ${left < 1 ? '不到 1' : Math.round(left)} 分鐘後` : '30 分鐘後以上']] : [])];
+  const rows = [...(s.tw ? [['研製', esc(s.tw.by)], ['用途', esc(s.tw.use)]] : []), ['離地高度', `${satKm(v).toLocaleString()} 公里`], ['速度', `每秒 ${(2 * Math.PI * a / T / 60).toFixed(1)} 公里`], ['繞地球一圈', T > 1000 ? `${(T / 60).toFixed(1)} 小時` : `${T.toFixed(0)} 分鐘`], ['從台灣看', l.up > 0 ? `${compass(l.dir)}方，仰角 ${l.up.toFixed(0)}°` : '在地平線下'], ...(up ? [['距離台灣', `${Math.round(l.km).toLocaleString()} 公里`], ['經它來回至少', `約 ${ms(l.km * 4 / 299.792)}`], ['離開上空', s.kind === 'geo' ? (l.up >= 25 && Math.abs(s.i) < 1 ? '固定不動' : '緩慢擺動') : left ? `約 ${left < 1 ? '不到 1' : Math.round(left)} 分鐘後` : '30 分鐘後以上']] : [])];
   return `<div class="detail"><dl>${rows.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('')}</dl></div>`;
 }
 function renderSats() {
@@ -533,10 +537,16 @@ function renderSats() {
   if (!fleet) html += satBusy ? '<p class="note">正在下載軌道資料，約 2 MB。來源忙碌時可能要一兩分鐘，可以先看其他分頁。</p>' : `<div class="seg"><button data-sat="load">重新下載</button></div>`;
   else {
     const num = k => satUp.filter(x => fleet.sats[x.i].kind === k).length, row = i => { const s = fleet.sats[i], x = satUp.find(q => q.i === i); return `<button class="route" data-sati="${i}" aria-pressed="${satSel === i}"><span class="row"><strong class="wl"><i class="sat k${Object.keys(KINDS).indexOf(s.kind) + 1}"></i>${esc(s.name)}</strong><span class="muted">${x ? `${compass(x.dir)}　${x.up.toFixed(0)}°` : '不在上空'}</span></span></button>${satSel === i ? satDetail(i) : ''}`; };
+    const pickMode = `<div class="seg" role="group" aria-label="顯示範圍"><button data-sat="near" aria-pressed="${!satAll && !satTw}">台灣上空</button><button data-sat="all" aria-pressed="${satAll}">全部衛星</button><button data-sat="tw" aria-pressed="${satTw}">台灣衛星</button></div>`;
+    if (satTw) {
+      const up = new Map(satUp.map(x => [x.i, x.up])), own = fleet.sats.flatMap((s, i) => s.kind === 'tw' ? [i] : []), sort = l => l.sort((a, b) => (up.get(b) ?? -1) - (up.get(a) ?? -1) || a - b), A = sort(own.filter(i => fleet.sats[i].tw?.own)), B = sort(own.filter(i => !fleet.sats[i].tw?.own));
+      html += `<h2>台灣的衛星${own.length ? ` ${own.length} 顆` : ''}</h2>${pickMode}` + (own.length ? `<p class="note">${satUp.length ? `現在有 ${satUp.length} 顆在台灣上空。` : '現在沒有一顆在台灣上空。'}點選可看軌道、研製單位與用途。</p><p class="sub">台灣研製 ${A.length} 顆</p>${A.map(row).join('')}<p class="sub">與國外合作 ${B.length} 顆</p>${B.map(row).join('')}` : `<p class="note">${satBusy ? '正在下載台灣衛星的軌道資料。' : '目前的軌道資料還沒有台灣衛星，下次更新後就會出現。'}</p>`);
+    } else {
     const list = satUp.slice(0, 60).map(x => x.i), head = satSel != null && !list.includes(satSel) ? [satSel] : [];
-    html += `<h2>台灣上空 ${satUp.length} 顆</h2><div class="seg" role="group" aria-label="顯示範圍"><button data-sat="near" aria-pressed="${!satAll}">台灣上空</button><button data-sat="all" aria-pressed="${satAll}">全部衛星</button></div>
+    html += `<h2>台灣上空 ${satUp.length} 顆</h2>${pickMode}
       <div class="seg" role="group" aria-label="衛星種類">${Object.entries(KINDS).map(([k, t]) => `<button data-kind="${k}" aria-pressed="${satKinds.has(k)}">${t}${satKinds.has(k) ? ` ${satAll ? n(k).toLocaleString() : num(k)}` : ''}</button>`).join('')}</div>
       <p class="note">仰角由高到低，軌道資料 ${when(satTs)} 更新。點選可看軌道。</p>${[...head, ...list].map(row).join('')}${satUp.length > 60 ? `<p class="note">另有 ${satUp.length - 60} 顆較低的未列出</p>` : ''}`;
+    }
   }
   if (html === satHtml) return;
   const a = document.activeElement, key = box.contains(a) ? (a.dataset.sati ? `[data-sati="${a.dataset.sati}"]` : a.dataset.kind ? `[data-kind="${a.dataset.kind}"]` : a.dataset.sat ? `[data-sat="${a.dataset.sat}"]` : null) : null, top = box.scrollTop;
@@ -547,11 +557,100 @@ $('#sats').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.sati) return pickSat(+d.sati);
   if (d.sat === 'load') return void loadSats();
-  if (d.sat) satAll = d.sat === 'all';
+  if (d.sat) { satAll = d.sat === 'all'; satTw = d.sat === 'tw'; satSel = null; $('#sats').scrollTop = 0; }
   if (d.kind) { satKinds.has(d.kind) ? satKinds.delete(d.kind) : satKinds.add(d.kind); if (!satKinds.size) satKinds.add(d.kind); }
   satTick(true); seeSats();
 });
 setInterval(satTick, 2000);
+// ---------- 太空天氣 ----------
+let aur = null, aurAt = 0, aurErr = null;
+/** 極光每 15 分鐘更新一次，只在有人看時抓 */
+async function loadAurora() {
+  if (Date.now() - aurAt < 9e5) return; aurAt = Date.now();
+  try { const r = await api('/api/aurora' + (player ? '?auto=1' : '')); aurErr = r.error; if (r.data) aur = { at: r.data.at, cells: WX.aurora(r.data.grid) }; else if (!r.error) aurErr = '目前無法下載'; } catch (x) { aurErr = x.message; }
+  if (aurErr) aurAt = Date.now() - 84e4; // 失敗時一分鐘後再試
+  renderSpace(); drawSpace();
+}
+const seeSpace = () => globe?.goto([121, 58, .62]);
+function drawSpace() { if (!globe) return; if (side !== 'space') { if (globe.sky) globe.setSky(null); return; } globe.setSky({ sun: WX.sunAt(Date.now()), cells: aur?.cells ?? [] }); }
+setInterval(() => { if (side === 'space' && !document.hidden) { loadAurora(); drawSpace(); } }, 60000);
+const kpTone = v => WX.grade(v >= 9 ? 5 : v >= 5 ? Math.floor(v) - 4 : 0);
+const kpHour = t => new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', hour12: false }) + '時';
+function kpChart(kp) {
+  const W0 = 340, H = 118, x0 = 18, base = 98, w = (W0 - x0) / kp.length, y = v => base - v * 10, days = [];
+  kp.forEach(([t], i) => { const d = new Date(t).getDate(); if (i && new Date(kp[i - 1][0]).getDate() !== d) days.push([x0 + i * w, d]); });
+  const cut = kp.findIndex(k => !k[2]), cx = x0 + cut * w;
+  return `<svg class="kp" viewBox="0 0 ${W0} ${H}" role="img" aria-label="地磁指數 Kp，過去三天最高 ${Math.max(...kp.filter(k => k[2]).map(k => k[1])).toFixed(1)}，預報最高 ${Math.max(0, ...kp.filter(k => !k[2]).map(k => k[1])).toFixed(1)}">
+    ${[0, 5, 9].map(v => `<line x1="${x0}" x2="${W0}" y1="${y(v)}" y2="${y(v)}" class="${v === 5 ? 'lim' : ''}"/><text x="${x0 - 5}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
+    ${kp.map(([t, v, seen], i) => `<g><title>${kpHour(t)}　Kp ${v.toFixed(1)}${seen ? '' : '（預報）'}</title><rect x="${x0 + i * w}" y="${y(9)}" width="${w}" height="90" fill="transparent"/><rect class="b ${kpTone(v)}${seen ? '' : ' f'}" x="${x0 + i * w + 1}" y="${y(Math.max(v, .15))}" width="${w - 2}" height="${Math.max(v, .15) * 10}" rx="1.5"/></g>`).join('')}
+    ${cut > 0 ? `<line class="now" x1="${cx}" x2="${cx}" y1="4" y2="${base}"/><text x="${cx + 4}" y="13">預報</text>` : ''}${days.filter(([x]) => x < W0 - 28).map(([x, d]) => `<text x="${x}" y="112">${d} 日</text>`).join('')}</svg>`;
+}
+function renderSpace() {
+  if (side !== 'space') return;
+  const s = state.sources.space, d = state.space, box = $('#space'), top = box.scrollTop;
+  let html = srcErr('space');
+  if (!d) html += s.error ? '' : '<p class="note">正在讀取太空天氣…</p>';
+  else {
+    const now = [['g', '地磁風暴'], ['r', '短波通訊中斷'], ['s', '太陽輻射風暴']], worst = Math.max(...now.map(([k]) => d[k] ?? 0)), ahead = WX.peak(d.kp);
+    const day = x => new Date(x.date + 'T00:00').toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' });
+    html += `<h2>${worst ? (d.g ? `${WX.G[d.g]}發生中` : d.r ? '太陽閃焰正在影響短波通訊' : '太陽輻射風暴發生中') : '太空天氣平靜'}</h2><p class="note">${ahead ? `三天內預報最高為${WX.G[ahead]}。` : '三天內沒有地磁風暴預報。'}${s.ts ? `${when(s.ts)} 更新` : ''}</p>
+      ${now.map(([k, t]) => `<div class="wx"><span class="row"><strong class="wl">${icon(d[k] == null ? 'learning' : WX.grade(d[k]))}${t}</strong><span class="muted">${d[k] == null ? '沒有資料' : d[k] ? `${k.toUpperCase()}${d[k]}，共 5 級` : '無'}</span></span><span class="site">${WX.EFFECT[k][d[k] ?? 0]}</span></div>`).join('')}
+      <p class="sub">地磁指數 Kp，達到 5 為地磁風暴</p>${kpChart(d.kp)}
+      <table class="wxt"><thead><tr><th title="每天從台灣時間早上 8 點算起">三天預報</th><th class="num">地磁風暴</th><th class="num">短波中斷</th><th class="num">輻射風暴</th></tr></thead><tbody>${d.days.map(x => `<tr><td>${day(x)}</td><td class="num">${x.g ? `G${x.g}` : '無'}</td><td class="num">${x.r == null ? '–' : `${x.r}%`}</td><td class="num">${x.s == null ? '–' : `${x.s}%`}</td></tr>`).join('')}</tbody></table>
+      ${d.flare.max ? `<p class="note">最近一次閃焰為 ${esc(d.flare.max)}，${when(d.flare.at)}。M 級以上才會影響短波。</p>` : ''}${aurErr ? `<p class="err">極光無法更新：${esc(aurErr)}</p>` : aur?.at ? `<p class="note">極光為 ${when(aur.at)} 的預測。</p>` : ''}`;
+  }
+  if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; box.scrollTop = top; }
+}
+// ---------- 颱風 ----------
+let stormSel = null, stormTrack = {}, stormErr = null, stormReq = 0;
+const stormNear = new Map();
+const stormList = () => state.storms?.list ?? [];
+const dayText = t => new Date(t).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' });
+const stormSpan = s => `${dayText(s.from)} 到 ${s.on ? '現在' : dayText(s.to)}，最大風速每小時 ${s.wind ?? '–'} 公里`;
+const trackOf = id => state.storms?.tracks?.[id] ?? stormTrack[id];
+function nearOf(id) {
+  const t = trackOf(id), s = stormList().find(x => x.id === id); if (!t || !map || !s) return null;
+  const key = `${id}|${t.to}|${s.on}`; if (!stormNear.has(key)) { const pts = WX.ahead(t.points, s.on); stormNear.set(key, { ...WX.around(pts, map.cables.filter(c => !c.planned), map.landings.filter(l => l.name.endsWith(', Taiwan'))), tw: WX.closest(pts, SKY) }); }
+  return stormNear.get(key);
+}
+function stormDetail(s) {
+  const t = trackOf(s.id), n = nearOf(s.id);
+  if (!t) return `<div class="detail">${stormErr ? `<p class="err">${esc(stormErr)}</p>` : '<p class="note">正在讀取路徑…</p>'}</div>`;
+  const seen = t.points.filter(p => !p[4]).at(-1), rows = [];
+  if (s.on && seen) rows.push(['目前強度', WX.POWER[seen[3]]?.[0] ?? '–'], ['觀測時間', when(seen[0])]);
+  if (n) rows.push([s.on ? '預測最接近台灣' : '最接近台灣', `${Math.round(n.tw.km / 10) * 10} 公里，${dayText(n.tw.t)} ${new Date(n.tw.t).getHours()} 時`]);
+  const own = n?.cables.filter(c => c.tw) ?? [], rest = (n?.cables.length ?? 0) - own.length;
+  return `<div class="detail"><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${n ? `<p class="sub">${s.on ? '預測路徑' : '路徑'} ${WX.NEAR} 公里內</p>
+    <p>${own.length ? `連到台灣的海纜 ${own.length} 條：${own.map(c => esc(c.name)).join('、')}` : '沒有連到台灣的海纜'}${rest ? `。其他海纜 ${rest} 條` : ''}</p>
+    <p>${n.landings.length ? `台灣的登陸站 ${n.landings.length} 處：${n.landings.map(l => WX.STATION[l.name.split(',')[0]] ?? esc(l.name.split(',')[0])).join('、')}` : '沒有台灣的登陸站'}</p>` : ''}</div>`;
+}
+function renderStorms() {
+  if (side !== 'storms') return;
+  const box = $('#storms'), s = state.sources.storms, l = stormList(), now = l.filter(x => x.on), past = l.filter(x => !x.on), top = box.scrollTop, focus = document.activeElement?.dataset?.storm;
+  const row = x => `<button class="route" data-storm="${x.id}" aria-pressed="${stormSel === x.id}"><span class="row"><strong class="wl">${esc(WX.stormName(x.name))}</strong><span class="muted">${x.on ? '活動中' : new Date(x.from).getFullYear()}</span></span><span class="site">${stormSpan(x)}</span></button>${stormSel === x.id ? stormDetail(x) : ''}`;
+  const html = srcErr('storms') + (!state.storms ? (s.error ? '' : '<p class="note">正在讀取颱風資料…</p>') : `<h2>${now.length ? `西北太平洋有 ${now.length} 個颱風或熱帶低壓` : '西北太平洋目前沒有颱風'}</h2><p class="note">${s.ts ? `${when(s.ts)} 更新。` : ''}颱風警報與防災請以<a href="https://www.cwa.gov.tw/V8/C/P/Typhoon/TY_NEWS.html" target="_blank" rel="noopener">中央氣象署</a>為準。</p>${now.map(row).join('')}${past.length ? `<p class="sub">最近一年 ${past.length} 個，點選可看路徑與經過的海纜</p>${past.map(row).join('')}` : ''}`);
+  if (box.dataset.html === html) return;
+  box.innerHTML = html; box.dataset.html = html; box.scrollTop = top; if (focus) box.querySelector(`[data-storm="${focus}"]`)?.focus({ preventScroll: true });
+}
+function drawStorms() {
+  if (!globe) return;
+  if (side !== 'storms') { if (globe.storms) globe.setStorms(null); return; }
+  const ids = player ? stormList().filter(s => s.on).map(s => s.id) : stormSel ? [stormSel] : [];
+  const list = ids.map(id => { const s = stormList().find(x => x.id === id), t = trackOf(id), n = nearOf(id); if (!s || !t) return null;
+    const at = s.on ? WX.stormAt(t.points, Math.min(Date.now(), t.points.at(-1)[0])) : t.points.filter(p => !p[4]).at(-1) ?? t.points[0];
+    return { id, name: WX.stormName(s.name), points: t.points.filter(p => s.on || !p[4]).map(p => [p[1], p[2], WX.POWER[p[3]]?.[1] ?? '#9fb6c6', p[4]]), cone: s.on ? t.cone : [], winds: t.winds.filter(w => w[0] !== 90).map(w => w[1]), at: [at[1], at[2]], cables: (n?.cables ?? []).map(c => ({ own: !!c.tw, lines: c.lines })), stations: (n?.landings ?? []).map(l => [l.at, WX.STATION[l.name.split(',')[0]] ?? l.name.split(',')[0]]) }; }).filter(Boolean);
+  globe.setStorms(list);
+}
+function seeStorm() { const t = stormSel && trackOf(stormSel); if (!globe) return; t ? globe.frameOn(t.points.map(p => [p[1], p[2]])) : globe.goto([135, 20, .8]); }
+async function pickStorm(id, keep) {
+  stormSel = !keep && stormSel === id ? null : id; stormErr = null; const n = ++stormReq;
+  renderStorms(); drawStorms(); seeStorm(); if (!stormSel) return;
+  const show = () => { const b = $(`[data-storm="${id}"]`), box = $('#storms'); if (b) box.scrollTop += b.getBoundingClientRect().top - box.getBoundingClientRect().top - 4; };
+  if (!keep) show(); if (trackOf(id)) return;
+  try { const t = await api(`/api/storm?id=${id}`); stormTrack[id] = t; } catch (x) { if (n === stormReq) stormErr = x.message; }
+  if (n === stormReq) { renderStorms(); if (side === 'storms') { show(); drawStorms(); seeStorm(); } }
+}
+$('#storms').addEventListener('click', e => { const b = e.target.closest('[data-storm]'); if (b) pickStorm(+b.dataset.storm); });
 // ---------- 對外 DNS ----------
 const dnsState = id => state.dns.find(d => d.id === id);
 function renderDnsMap() {
@@ -592,19 +691,21 @@ function openDns(id, fresh) {
 }
 $('#dnslist').addEventListener('click', e => { const b = e.target.closest('[data-dnsgo]'); if (b) openDns(b.dataset.dnsgo); });
 $('#tabs').addEventListener('click', e => { if (e.target.dataset.p) setSide(e.target.dataset.p); });
-const bare = p => ['dnsmap', 'svcpath', 'live', 'outages', 'sats'].includes(p);
+const bare = p => ['dnsmap', 'svcpath', 'live', 'outages', 'sats', 'space', 'storms'].includes(p);
 function setSide(p) {
   const from = side; press($('#tabs'), $(`#tabs [data-p=${p}]`)); side = p;
-  $('#map canvas').setAttribute('aria-label', p === 'outages' ? '各國網路中斷地球儀，清單見右側' : p === 'sats' ? '衛星位置地球儀，清單見右側' : bare(p) ? '網路路徑地球儀，清單見右側' : '連接台灣的海底電纜地球儀，清單見右側');
+  $('#map canvas').setAttribute('aria-label', p === 'outages' ? '各國網路中斷地球儀，清單見右側' : p === 'sats' ? '衛星位置地球儀，清單見右側' : p === 'space' ? '極光與日夜範圍地球儀，說明見右側' : p === 'storms' ? '颱風路徑地球儀，清單見右側' : bare(p) ? '網路路徑地球儀，清單見右側' : '連接台灣的海底電纜地球儀，清單見右側');
   for (const x of document.querySelectorAll('.mapsec [data-m]')) x.hidden = !x.dataset.m.split(' ').includes(p);
-  for (const id of ['faults', 'specs', 'routes', 'dnsmap', 'svcpath', 'live', 'outages', 'sats']) $('#' + id).hidden = id !== p;
+  for (const id of ['faults', 'specs', 'routes', 'dnsmap', 'svcpath', 'live', 'outages', 'sats', 'space', 'storms']) $('#' + id).hidden = id !== p;
   if (p === 'svcpath') renderSvcPath();
   if (p === 'live') { liveSel = null; renderLive(); loadApps(); }
   if (p === 'outages') { outSel = null; renderOutages(); }
   if (p === 'sats') { satSel = null; satHtml = ''; loadSats(!!player); satTick(true); }
+  if (p === 'space') { renderSpace(); loadAurora(); }
+  if (p === 'storms') { renderStorms(); pickStorm(stormSel ?? stormList().find(s => s.on)?.id ?? null, true); }
   $('#cmplegend').hidden = !(cmp?.data?.full && p === 'routes'); $('#maplegend').hidden = !!cmp && p === 'routes';
   applyNation(false);
-  drawRoute(bare(p) || (p === 'routes' && !!picked)); if (p === 'outages') seeOutages(); if (p === 'sats') seeSats();
+  drawRoute(bare(p) || (p === 'routes' && !!picked)); if (p === 'outages') seeOutages(); if (p === 'sats') seeSats(); if (p === 'space') seeSpace(); if (p === 'storms') seeStorm();
   if (bare(p)) $('#views').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', false));
   else if (!(p === 'routes' && picked) && (bare(from) || (abroadNow() && (p === 'routes') !== (from === 'routes')))) { if (globe) flyNation(abroadNow() && p !== 'routes'); }
 }
@@ -642,7 +743,7 @@ $('#bg').addEventListener('click', async () => { const on = !state.mobile.backgr
 function renderSide() {
   $('#ioda').innerHTML = srcErr('ioda') + (state.ioda?.map(s => `<div class="sig"><span>${esc(s.name)}</span>${badge(s.state, s.state === 'ok' ? '正常' : s.state === 'learning' ? '無資料' : '低於平時')}<strong>${s.value?.toLocaleString() ?? '無'}</strong><span class="muted">${s.ratio ? `24 小時中位數的 ${(s.ratio * 100).toFixed(1)}%` : ''}</span><span class="note" style="margin:0">量測於 ${when(s.at)}</span></div>`).join('') ?? '<p class="note">尚未取得資料。</p>');
   renderEvents();
-  $('#sources').innerHTML = `資料來源：<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>（${when(state.sources.faults.ts)}）、<a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">TeleGeography Submarine Cable Map</a>（CC BY-NC-SA）、<a href="https://ioda.inetintel.cc.gatech.edu/country/TW" target="_blank" rel="noopener">IODA</a>（${when(state.sources.ioda.ts)}）、<a href="https://celestrak.org/" target="_blank" rel="noopener">CelesTrak</a>（衛星軌道）、Natural Earth。延遲與 DNS 由本機直接量測。`;
+  $('#sources').innerHTML = `資料來源：<a href="${state.urls.fault}" target="_blank" rel="noopener">數位發展部</a>（${when(state.sources.faults.ts)}）、<a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">TeleGeography Submarine Cable Map</a>（CC BY-NC-SA）、<a href="https://ioda.inetintel.cc.gatech.edu/country/TW" target="_blank" rel="noopener">IODA</a>（${when(state.sources.ioda.ts)}）、<a href="https://celestrak.org/" target="_blank" rel="noopener">CelesTrak</a>（衛星軌道）、<a href="https://www.swpc.noaa.gov/" target="_blank" rel="noopener">NOAA SWPC</a>（太空天氣）、<a href="https://www.gdacs.org/" target="_blank" rel="noopener">GDACS</a>（颱風路徑）、Natural Earth。延遲與 DNS 由本機直接量測。`;
 }
 
 // ---------- 設定 ----------
@@ -1074,7 +1175,7 @@ async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
-    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) pickOutage(h.mark); if (h?.sat != null) pickSat(h.sat); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false); if (wall) startShow();
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) pickOutage(h.mark); if (h?.storm) seeStorm(); if (h?.sat != null) pickSat(h.sat); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false); if (wall) startShow();
     // 路網約需 0.2 秒建立，等畫面先出來
     setTimeout(() => { try { net = network(m.cables, land); drawRoute(false); } catch { /* 沒有路網時仍以弧線表示 */ } }, 600);
   } catch { setTimeout(loadMap, 5000); }
@@ -1092,6 +1193,7 @@ function onHover(h, e) {
   if (!h) return hideTip();
   if (h.stop) { const s = liveSpots().spots.find(x => x.name === h.stop); return s ? showTip(e, `<strong>${esc(s.name)}</strong><br>${liveBy(s).slice(0, 8).map(([n, xs]) => `${esc(n)}：${esc([...new Set(xs.map(x => x.item.org ?? x.item.ip))].join('、'))}`).join('<br>')}`) : hideTip(); }
   if (h.sat != null) { const s = fleet?.sats[h.sat]; return s ? showTip(e, `<strong>${esc(s.name)}</strong><br>${KINDS[s.kind]}，離地 ${satKm(fleet.at(h.sat)).toLocaleString()} 公里`) : hideTip(); }
+  if (h.storm) { const s = stormList().find(x => x.id === h.storm); return s ? showTip(e, `<strong>${esc(WX.stormName(s.name))}</strong><br>${stormSpan(s)}`) : hideTip(); }
   if (h.mark) { const o = state.outages?.list.find(x => x.cc === h.mark); return o ? showTip(e, `<strong>${esc(countryName(o.cc))}</strong><br>${outText(o)}`) : hideTip(); }
   if (h.fault) { const x = h.fault; return showTip(e, `<strong>${esc(x.name)}</strong><br>${esc(x.detail)}<br>${x.since} 起，${esc(x.retiring ? `預計 ${x.eta} 除役` : `預計 ${x.eta ?? x.etaText} 修復`)}`); }
   if (h.node) return showTip(e, `<strong>${esc(h.node.name)}</strong> ${ST[h.node.state][1]}<br>最低延遲 ${ms(h.node.rtt)}`);
@@ -1118,17 +1220,21 @@ const showCap = {
   },
   live: () => { const { spots, lost } = liveSpots(), n = new Set([...spots.flatMap(s => s.list), ...lost].map(x => x.program)).size, away = spots.filter(s => !s.home); return ['即時連線', `${n} 個程式，${away.length ? `連到國外 ${away.length} 個地點` : '都在台灣境內'}`, spots.map(s => [s.name, liveBy(s).map(x => x[0]).slice(0, 3).join('、')])]; },
   sats: () => { const n = k => satUp.filter(x => fleet.sats[x.i].kind === k).length; return ['衛星', `${fleet.sats.length.toLocaleString()} 顆衛星的目前位置`, [['台灣上空', ''], ...Object.entries(KINDS).map(([k, t]) => [t, `${n(k)} 顆`])]]; },
+  space: () => { const d = state.space, lv = (k, t) => [t, d[k] ? `${k.toUpperCase()}${d[k]}` : '無', d[k] ? WX.grade(d[k]) : undefined]; return ['太空天氣', d.g ? `${WX.G[d.g]}發生中` : '目前沒有地磁風暴', [lv('g', '地磁風暴'), lv('r', '短波通訊中斷'), lv('s', '太陽輻射風暴'), ['三天內預報', WX.G[WX.peak(d.kp)]]]]; },
+  storms: () => { const l = stormList().filter(s => s.on && trackOf(s.id)); return ['颱風與海纜', `西北太平洋有 ${l.length} 個颱風或熱帶低壓`, l.flatMap(s => { const n = nearOf(s.id); return [[WX.stormName(s.name), WX.POWER[trackOf(s.id).points.filter(p => !p[4]).at(-1)?.[3]]?.[0] ?? '', 'warning'], ...(n ? [['預測最接近台灣', `${Math.round(n.tw.km / 10) * 10} 公里`], ['附近的海纜', `${n.cables.length} 條`]] : [])]; })]; },
   outages: () => { const l = state.outages?.list, now = l?.filter(o => !o.until) ?? [], past = l?.filter(o => o.until) ?? []; return ['全球斷網', !l ? '尚未取得資料' : now.length ? `${now.length} 個國家的網路中斷中` : '目前沒有國家大規模斷網', [...now.map(o => [countryName(o.cc), `剩 ${Math.round(o.now * 100)}%`, outLevel(o)]), ...past.map(o => [countryName(o.cc), `${when(o.until)} 恢復`])]]; },
 };
-const showList = () => playlist({ mobile: state.mobile, places: liveSpots().spots.filter(s => !s.home).length, sats: fleet?.sats.length });
+const showList = () => playlist({ mobile: state.mobile, places: liveSpots().spots.filter(s => !s.home).length, sats: fleet?.sats.length, space: !!state.space, storms: stormList().filter(s => s.on && trackOf(s.id)).length });
 const put = (e, html) => { if (e.dataset.html !== html) e.innerHTML = e.dataset.html = html; };
 function showScene() {
-  const s = player.scene, side0 = { world: 'faults', nation: 'faults', live: 'live', outages: 'outages', sats: 'sats' }[s];
+  const s = player.scene, side0 = { world: 'faults', nation: 'faults', live: 'live', outages: 'outages', sats: 'sats', space: 'space', storms: 'storms' }[s];
   hideTip(); setSide(side0);
   if (s === 'world') { press($('#views'), $('#views [data-v=globe]')); applyNation(false); globe.goto([globe.lon, 14, .42]); globe.setAuto({ turn: 4 }); }
   if (s === 'nation') { press($('#views'), $('#views [data-v=tw]')); applyNation(false); abroadNow() ? flyNation(true) : globe.fly('asia'); globe.setAuto({ sway: 7 }); }
   if (s === 'live') globe.setAuto({ sway: 16 });
   if (s === 'sats') { globe.goto([globe.lon, 18, .4]); globe.setAuto({ turn: 4 }); }
+  if (s === 'space') { globe.goto([globe.lon, 52, .46]); globe.setAuto({ turn: 4 }); }
+  if (s === 'storms') { globe.frameOn(stormList().filter(x => x.on && trackOf(x.id)).flatMap(x => trackOf(x.id).points.map(p => [p[1], p[2]]))); globe.setAuto({ sway: 8 }); }
   if (s === 'outages') { const o = state.outages?.list.some(o => !o.until); globe.setAuto(o ? { sway: 14 } : { turn: 4 }); }
   drawRoute(s === 'live'); drawShow();
 }

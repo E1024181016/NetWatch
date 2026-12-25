@@ -2,7 +2,7 @@
 const SPAN = 20000; // 每個畫面停留的時間
 
 /** 這一輪要播放的畫面；沒有內容的略過 */
-export function playlist({ mobile, places, sats }) { return ['world', 'nation', ...(!mobile && places ? ['live'] : []), ...(sats ? ['sats'] : []), 'outages']; }
+export function playlist({ mobile, places, sats, storms, space }) { return ['world', 'nation', ...(!mobile && places ? ['live'] : []), ...(sats ? ['sats'] : []), ...(space ? ['space'] : []), ...(storms ? ['storms'] : []), 'outages']; }
 /** 目前畫面播放的進度；換到下一個時從頭計算 */
 export class Player {
   constructor(list, now) { this.list = list; this.i = 0; this.at = now; this.held = null; }
