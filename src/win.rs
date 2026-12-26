@@ -7,6 +7,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::*;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6};
 
 pub const MOBILE: bool = false;
+pub use crate::voice::{say, stop as hush, try_say, voices};
 pub fn metered() -> bool { false }
 pub fn online() -> bool { true }
 pub fn wait_active() {}

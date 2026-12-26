@@ -32,6 +32,7 @@ mod traffic;
 mod udp;
 mod update;
 mod util;
+mod voice;
 mod wall;
 mod webpage;
 

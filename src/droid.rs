@@ -1,5 +1,5 @@
 //! Android 的網路量測。閘道、DNS、流量計數由系統 API 經 Java 提供
-use crate::util::{lock, now};
+use crate::{log, util::{lock, now}};
 use std::net::Ipv4Addr;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -12,6 +12,14 @@ static NET: Mutex<Option<Net>> = Mutex::new(None);
 static ACTIVE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 pub static BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static COUNTERS: OnceLock<fn() -> Option<(u64, u64)>> = OnceLock::new();
+
+/// 交給系統的文字轉語音；回傳錯誤說明，成功時為空字串
+pub static SPEAK: OnceLock<fn(&str, u32, i32) -> String> = OnceLock::new();
+pub fn try_say(text: &str, v: &crate::settings::Voice) -> Result<(), String> { let e = SPEAK.get().map_or("語音尚未準備好".into(), |f| f(text, v.volume, v.rate)); if e.is_empty() { Ok(()) } else { Err(e) } }
+pub fn say(text: &str, v: &crate::settings::Voice) { let (t, v) = (text.to_string(), v.clone()); std::thread::spawn(move || if let Err(e) = try_say(&t, &v) { log!("語音播報失敗：{e}") }); }
+pub fn hush() { if let Some(f) = SPEAK.get() { f("", 0, 0); } }
+/// 手機的語音由系統設定選擇
+pub fn voices() -> Vec<(String, String)> { vec![] }
 
 pub fn set_net(n: Option<Net>) { *lock(&NET) = n; }
 pub fn net() -> Option<Net> { lock(&NET).clone() }

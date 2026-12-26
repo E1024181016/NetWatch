@@ -8,6 +8,20 @@
 </head>
 <body>
 <div id="floor"></div><div id="styles" role="radiogroup" aria-label="介面風格" hidden></div>
+<div id="own" role="dialog" aria-label="自訂風格" hidden>
+  <div class="head"><h2>自訂風格</h2><button type="button" id="ownclose" class="chip">完成</button></div>
+  <label class="wide"><span>底稿</span><select data-o="base"></select></label>
+  <label><span>重點色</span><input type="color" data-o="glow"><code></code></label>
+  <label><span>背景色</span><input type="color" data-o="bg"><code></code></label>
+  <div id="ownlight">
+    <label class="wide"><span>燈光</span><select data-o="light"><option value="rainbow">原本的顏色</option><option value="duo">自選兩色</option></select></label>
+    <div id="ownduo"><label><span>第一色</span><input type="color" data-o="a"><code></code></label><label><span>第二色</span><input type="color" data-o="b"><code></code></label></div>
+    <label><span>流動速度</span><input type="range" data-o="speed" min="0.3" max="3" step="0.1"><output></output></label>
+    <label><span>亮度</span><input type="range" data-o="lit" min="0.2" max="1" step="0.05"><output></output></label>
+  </div>
+  <p id="ownnote" class="note" role="status"></p>
+  <div class="acts"><button type="button" class="chip" id="ownreset">恢復底稿顏色</button></div>
+</div>
 <header>
   <div class="top"><span><strong>NetWatch</strong> <small id="ver" class="muted"></small><button id="newver" type="button" hidden></button><i id="zh">一纜無遺</i></span><span id="meta" class="muted"></span></div>
   <div id="verdict" role="status" aria-live="polite"></div>
@@ -134,6 +148,16 @@
         <p id="hooknow"></p>
         <form id="hookform"><input id="hookq" type="password" aria-label="webhook 網址" placeholder="https://…" autocomplete="off" spellcheck="false" maxlength="2000"><button>儲存</button></form>
       </div>
+    </section>
+    <section class="two even">
+      <div class="panel" id="setvoice"><div class="head"><h2>語音播報</h2><button class="go" id="voicetry">試聽</button></div><p class="note" id="voicenote"></p><p class="note" id="voicemsg" role="status"></p>
+        <label class="opt"><input type="checkbox" data-set="voice"><span><strong>通知時用語音唸出來</strong><br><span class="muted">沿用上方的通知類別與勿擾時段</span></span></label>
+        <div id="voicemore"><label class="opt"><input type="checkbox" data-set="voice:full"><span><strong>連同說明一起唸</strong><br><span class="muted">關閉時只唸標題</span></span></label>
+        <div class="row2" id="voicepick"><label for="voicewho">聲音</label><select id="voicewho" data-set="voice:who"></select></div>
+        <div class="row2"><label for="voicerate">語速</label><select id="voicerate" data-set="voice:rate"><option value="-3">慢</option><option value="0">一般</option><option value="3">快</option></select></div>
+        <div class="row2"><label for="voicevol">音量</label><span class="vol"><input type="range" id="voicevol" data-set="voice:volume" min="10" max="100" step="5"><output></output></span></div></div>
+      </div>
+      <div class="panel"><h2>介面風格</h2><p class="note">目前使用「<span id="setstyle"></span>」。內建的風格由右上方的「風格」切換，也可以自己挑重點色、背景色，以及燈光的顏色、速度與亮度。</p><p><button class="go" type="button" id="ownopen">自訂配色</button></p></div>
     </section>
     <section><div class="panel"><div class="head"><h2>要監測的服務</h2><span class="note" id="svccount" style="margin:0"></span></div><p class="note">點選可開啟或關閉。關閉後不再連線檢查，也不通知，既有紀錄會保留。</p><div id="setsvcs"></div></div></section>
   </div>

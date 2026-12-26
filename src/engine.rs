@@ -184,6 +184,7 @@ impl Engine {
         if let Some(v) = self.new_version() && self.db.get::<String>("toldUpdate").is_none_or(|x| x.0 != v) {
             self.db.set("toldUpdate", &v);
             log!("有新版本 {v}");
+            self.speak(&format!("NetWatch 有新版本 {v}"), "");
             (self.notify)(Note::Update { title: format!("NetWatch 有新版本 {v}"), detail: format!("目前是 {}。{}", env!("CARGO_PKG_VERSION"), if self.desk.get().is_some() { "點這則通知開啟 NetWatch，再按右上方的更新。" } else { "可到 GitHub 下載新版。" }) });
         }
     }
@@ -246,9 +247,13 @@ impl Engine {
     /// 回顧歷史紀錄時採用的量測間隔（毫秒）
     fn past_probe(&self) -> i64 { let s = self.set(); s.probe(&self.cfg).max(s.slow[0]) as i64 * 1000 }
     fn past_service(&self) -> i64 { let s = self.set(); s.service(&self.cfg).max(s.slow[1]) as i64 * 1000 }
-    pub fn settings(&self) -> Value { let mut v = self.set().view(&self.cfg); v["mobile"] = json!(os::MOBILE); v }
+    pub fn settings(&self) -> Value { let mut v = self.set().view(&self.cfg); v["mobile"] = json!(os::MOBILE); v["voices"] = json!(os::voices().into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>()); v }
+    fn speak(&self, title: &str, detail: &str) { let s = self.set(); if s.voice.on { os::say(&crate::settings::spoken(title, detail, s.voice.full), &s.voice); } }
+    /// 以目前的設定試聽，不受勿擾時段限制
+    pub fn try_voice(&self) -> Result<(), String> { os::try_say("NetWatch 語音播報測試。海外連線正常，目前沒有新的海纜障礙。", &self.set().voice) }
     pub fn change(&self, key: &str, value: &str) -> Result<Value, &'static str> {
         { let mut g = lock(&self.set); let mut s = (**g).clone(); s.set(&self.cfg, key, value)?; self.db.set("settings", &s); *g = Arc::new(s); }
+        if key == "voice" && value == "0" { os::hush(); }
         if key.starts_with("svc:") { self.view_services(false); }
         Ok(self.settings())
     }
@@ -268,6 +273,7 @@ impl Engine {
         log!("[{level}] {title} {detail}");
         if !self.allows(kind, level) { return; }
         (self.notify)(Note::Event { level: level.into(), title: title.into(), detail: detail.into() });
+        self.speak(title, detail);
         let s = self.set();
         if !s.webhook(&self.cfg).is_empty() {
             let (u, title, detail) = (s.webhook(&self.cfg).to_string(), title.to_string(), detail.to_string());

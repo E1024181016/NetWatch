@@ -46,6 +46,7 @@ pub fn handle(e: &Arc<Engine>, post: bool, url: &str) -> Reply {
         (true, "/api/programs/udp") => { e.watch_udp(q("on").as_deref() == Some("1")); json_out(200, &json!({ "ok": true })) }
         (false, "/api/settings") => json_out(200, &e.settings()),
         (true, "/api/settings") => e.change(&q("key").unwrap_or_default(), &q("value").unwrap_or_default()).map_or_else(|x| err(400, x), |v| json_out(200, &v)),
+        (true, "/api/settings/voice") => e.try_voice().map_or_else(|x| err(502, &x), |_| json_out(200, &json!({ "ok": true }))),
         (true, "/api/settings/test") => {
             if TESTING.swap(true, Ordering::SeqCst) { return err(429, "測試通知傳送中，請稍候"); }
             let _d = Done(|| TESTING.store(false, Ordering::SeqCst));

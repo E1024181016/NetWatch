@@ -54,6 +54,17 @@ fn counters() -> Option<(u64, u64)> {
     env.get_long_array_region(JLongArray::from(o), 0, &mut b).ok()?;
     (b[0] >= 0 && b[1] >= 0).then_some((b[0] as u64, b[1] as u64))
 }
+/// 以系統的文字轉語音唸出；空字串代表停止
+fn speak(text: &str, volume: u32, rate: i32) -> String {
+    let go = || -> jni::errors::Result<String> {
+        let Some((vm, class)) = JAVA.get() else { return Ok("語音尚未準備好".into()) };
+        let mut env = vm.attach_current_thread()?;
+        let t = env.new_string(text)?;
+        let r = env.call_static_method(<&JClass>::from(class.as_obj()), "speak", "(Ljava/lang/String;II)Ljava/lang/String;", &[(&t).into(), (volume as i32).into(), rate.into()]).and_then(|v| v.l());
+        match r { Ok(o) => Ok(env.get_string(&JString::from(o))?.into()), Err(e) => { let _ = env.exception_clear(); Err(e) } }
+    };
+    go().unwrap_or_else(|_| "無法使用語音".into())
+}
 fn init(home: &str) -> Result<(), String> {
     let home = std::path::Path::new(home);
     std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
@@ -78,7 +89,7 @@ fn init(home: &str) -> Result<(), String> {
 /// 成功回傳空字串，否則為錯誤說明
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_netwatch_monitor_Core_start(mut env: JNIEnv, class: JClass, home: JString) -> jstring {
-    if let (Ok(vm), Ok(c)) = (env.get_java_vm(), env.new_global_ref(&class)) { let _ = JAVA.set((vm, c)); let _ = os::COUNTERS.set(counters); }
+    if let (Ok(vm), Ok(c)) = (env.get_java_vm(), env.new_global_ref(&class)) { let _ = JAVA.set((vm, c)); let _ = os::COUNTERS.set(counters); let _ = os::SPEAK.set(speak); }
     let home = text(&mut env, &home);
     let r = if ENGINE.get().is_some() { Ok(()) } else { catch_unwind(|| init(&home)).unwrap_or_else(|_| Err("核心啟動失敗".into())) };
     out(&mut env, &r.err().unwrap_or_default())

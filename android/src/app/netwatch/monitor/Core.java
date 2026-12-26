@@ -8,9 +8,14 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
 import android.net.TrafficStats;
+import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** 監測核心（Rust）與系統之間的橋接；整個程序只啟動一次。 */
 final class Core {
@@ -34,6 +39,30 @@ final class Core {
 
     /** 由 Rust 呼叫 */
     static long[] counters() { return new long[] { TrafficStats.getTotalRxBytes(), TrafficStats.getTotalTxBytes() }; }
+
+    private static final Object VOICE = new Object();
+    private static TextToSpeech tts;
+    /** 由 Rust 呼叫：以系統的文字轉語音唸出，空字串代表停止；回傳錯誤說明 */
+    static String speak(String text, int volume, int rate) {
+        synchronized (VOICE) {
+            if (text.isEmpty()) { if (tts != null) tts.stop(); return ""; }
+            if (tts == null) {
+                CountDownLatch ready = new CountDownLatch(1);
+                int[] got = { TextToSpeech.ERROR };
+                TextToSpeech t = new TextToSpeech(app, s -> { got[0] = s; ready.countDown(); });
+                try { ready.await(6, TimeUnit.SECONDS); } catch (InterruptedException e) { /* 視為沒有準備好 */ }
+                if (got[0] != TextToSpeech.SUCCESS) { t.shutdown(); return "手機沒有可用的文字轉語音功能"; }
+                if (t.setLanguage(Locale.TAIWAN) < TextToSpeech.LANG_AVAILABLE) { t.shutdown(); return "手機的文字轉語音沒有中文，請到系統設定下載"; }
+                tts = t;
+            }
+            tts.setSpeechRate(rate < 0 ? .8f : rate > 0 ? 1.35f : 1f);
+            Bundle b = new Bundle();
+            b.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume / 100f);
+            if (tts.speak(text, TextToSpeech.QUEUE_ADD, b, "netwatch") == TextToSpeech.SUCCESS) return "";
+            tts.shutdown(); tts = null; // 語音服務中斷時，下次重新連接
+            return "無法播放語音";
+        }
+    }
 
     /** 回傳錯誤說明，成功時為空字串 */
     static synchronized String ensure(Context c) {

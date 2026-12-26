@@ -6,6 +6,7 @@ import * as WX from './skywx.js';
 import { TW } from './twsats.js';
 import { CLOUDS, COLO, cities, loose } from './clouds.js';
 import { Fleet, KINDS, KM, compass, leaves, look, parse, place } from './orbit.js';
+import { clean, derive } from './palette.js';
 import { CENTER, byPlace, countryName } from './world.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -25,8 +26,18 @@ const root = document.documentElement, STYLES = { // 名稱、說明、縮圖用
   radar: ['雷達', '綠色螢光幕、旋轉掃描線', '#010502', '#08200f', '#7fbd91', '#4dff88'], blueprint: ['藍圖', '工程圖紙、白線與角度刻度', '#0a2a54', '#0e3d78', '#b2cdec', '#ffffff'],
   rgb: ['RGB', '電競燈效，彩虹光沿著邊框流動', '#050507', '#15151d', '#ff5ad0', '#5ff0ff'],
   ink: ['素黑', '純黑底、沒有裝飾，適合 OLED', '#000000', '#1b1b1b', '#8a8a8a', '#ffffff'] };
-const savedStyle = () => { const s = localStorage.getItem('style'); return Object.hasOwn(STYLES, s ?? '') ? s : 'classic'; };
-root.dataset.style = savedStyle();
+const savedStyle = () => { const s = localStorage.getItem('style'); return s === 'own' || Object.hasOwn(STYLES, s ?? '') ? s : 'classic'; };
+let style, own = null, ownVars = [];
+const readOwn = () => { try { return clean(JSON.parse(localStorage.getItem('styleown')), STYLES); } catch { return clean(null, STYLES); } };
+/** 套用風格；自訂風格以底稿為基礎，再蓋上推算出的顏色 */
+function wear(k) {
+  style = k; for (const v of ownVars) root.style.removeProperty(v); ownVars = [];
+  if (k !== 'own') { root.dataset.style = k; delete root.dataset.own; return null; }
+  own ??= readOwn(); const d = derive(own); root.dataset.style = own.base; root.dataset.own = own.light;
+  for (const [n, v] of Object.entries(d.vars)) { root.style.setProperty('--' + n, v); ownVars.push('--' + n); }
+  return d;
+}
+wear(savedStyle());
 let state, hist, hours = 6, map, globe, painted;
 const tip = $('#tip');
 function showTip(e, html) {
@@ -818,6 +829,11 @@ function renderSettings() {
   $('#setquiet').hidden = !c.quiet; $('#setspan').textContent = c.from === c.to ? '整天' : c.from > c.to ? '到隔天' : '';
   const sec = s => s % 60 ? `${s} 秒` : `${s / 60} 分鐘`;
   for (const k of ['probe', 'service', 'route']) { put(el(k), c.choices[k].map(v => `<option value="${v}">${k === 'route' ? (v ? `每 ${v} 分鐘` : '關閉') : `每 ${sec(v)}`}</option>`).join('')); el(k).value = c[k]; }
+  const v = c.voice, none = !c.mobile && !c.voices.length;
+  $('#voicenote').textContent = c.mobile ? '使用手機的文字轉語音，聲音可在系統設定更換。' : none ? '這台電腦沒有中文語音。請到 Windows 設定的「時間與語言」→「語音」新增。' : '使用 Windows 內建的中文語音，不需連網。從執行 NetWatch 的電腦播放。';
+  el('voice').checked = v.on; el('voice:full').checked = v.full; el('voice:rate').value = v.rate; $('#voicemore').hidden = !v.on; $('#voicepick').hidden = c.voices.length < 2; $('#voicetry').disabled = el('voice').disabled = none;
+  put($('#voicewho'), c.voices.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')); el('voice:who').value = c.voices.some(x => x.id === v.who) ? v.who : c.voices[0]?.id ?? '';
+  if (document.activeElement !== $('#voicevol')) $('#voicevol').value = v.volume; $('#voicevol').nextElementSibling.textContent = `${$('#voicevol').value}%`;
   $('#hooknow').innerHTML = c.webhook ? `目前傳到 <strong>${esc(c.webhook)}</strong>　<button class="lnk" type="button" id="hookoff">停用</button>` : '<span class="muted">目前沒有設定。</span>';
   const g = Map.groupBy ? Map.groupBy(c.services, s => s.group) : c.services.reduce((m, s) => m.set(s.group, [...m.get(s.group) ?? [], s]), new Map());
   put($('#setsvcs'), [...g].map(([n, xs]) => `<p class="sub">${esc(n)}</p><div class="svcs">${xs.map(s => `<button type="button" data-set="svc:${s.id}" aria-pressed="${s.on}">${logo(s)}<span>${esc(s.name)}</span></button>`).join('')}</div>`).join(''));
@@ -827,6 +843,12 @@ document.querySelector('[data-page=settings]').addEventListener('change', e => {
 $('#setsvcs').addEventListener('click', async e => { const b = e.target.closest('[data-set]'); if (!b) return; await putSetting(b.dataset.set, +(b.getAttribute('aria-pressed') !== 'true')); loadState(); });
 $('#hookform').addEventListener('submit', async e => { e.preventDefault(); const q = $('#hookq'); if (q.value.trim() && await putSetting('webhook', q.value.trim())) { q.value = ''; setMsg('已儲存，可以按「傳送測試通知」確認'); } });
 $('#hooknow').addEventListener('click', e => { if (e.target.id === 'hookoff') putSetting('webhook', ''); });
+$('#voicevol').addEventListener('input', e => { e.target.nextElementSibling.textContent = `${e.target.value}%`; });
+$('#voicetry').addEventListener('click', async e => {
+  const m = $('#voicemsg'), b = e.currentTarget; b.disabled = true; m.className = 'note'; m.textContent = '準備播放';
+  try { await api('/api/settings/voice', { method: 'POST' }); m.textContent = '正在播放。沒聽到時，請檢查音量與輸出裝置。'; } catch (x) { m.className = 'err'; m.textContent = x.message; }
+  b.disabled = false;
+});
 $('#setest').addEventListener('click', async e => {
   e.target.disabled = true; setMsg('傳送中');
   try { const r = await api('/api/settings/test', { method: 'POST' }); r.webhook === false ? setMsg(`已送出系統通知，但 webhook 失敗：${r.error}`, true) : setMsg(`已送出系統通知${r.webhook ? '，webhook 也已收到' : ''}。沒看到時，請檢查系統的通知設定。`); } catch (x) { setMsg(x.message, true); }
@@ -1216,28 +1238,49 @@ const motionBtn = $('#motion');
 function setMotion(on) { motion = on; motionBtn.setAttribute('aria-pressed', on); root.dataset.motion = on ? 'on' : 'off'; globe?.setMotion(on); }
 setMotion(motion);
 motionBtn.addEventListener('click', () => { setMotion(!motion); localStorage.setItem('motion', motion ? 'on' : 'off'); });
-const styleBtn = $('#style'), styleBox = $('#styles'), nameStyle = () => { const k = root.dataset.style; styleBtn.lastElementChild.textContent = STYLES[k][0]; $('meta[name=theme-color]').content = STYLES[k][2]; for (const b of styleBox.children) { const on = b.dataset.k === k; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; b.lastElementChild.textContent = on ? '使用中' : ''; } };
-styleBox.innerHTML = Object.entries(STYLES).map(([k, [name, text, bg, box, ink, hot]]) => `<button type="button" role="radio" data-k="${k}"><svg viewBox="0 0 54 36" aria-hidden="true"><path fill="${bg}" d="M0 0h54v36H0z"/><path fill="${box}" d="M4 10h30v22H4zM37 10h13v22H37z"/><circle cx="19" cy="21" r="8" fill="${bg}" stroke="${hot}" stroke-width="1.5"/><path stroke="${ink}" stroke-width="2" d="M4 5h18M39 14h9M39 19h9"/><path stroke="${hot}" stroke-width="2" d="M39 24h6"/></svg><span>${name}<small>${text}</small></span><em></em></button>`).join('');
-nameStyle();
+const styleBtn = $('#style'), styleBox = $('#styles'), nameStyle = () => { const k = style, name = k === 'own' ? '自訂' : STYLES[k][0]; styleBtn.lastElementChild.textContent = $('#setstyle').textContent = name; $('meta[name=theme-color]').content = k === 'own' ? root.style.getPropertyValue('--plane') : STYLES[k][2]; for (const b of styleBox.children) { const on = b.dataset.k === k; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; b.lastElementChild.textContent = on ? k === 'own' ? '修改' : '使用中' : ''; } };
+const drawStyles = () => { const o = own ?? readOwn(), v = derive(o).vars; styleBox.innerHTML = [...Object.entries(STYLES), ['own', ['自訂', '自己挑顏色與燈光', v.plane, v.pop, v.ink2, v.glow]]].map(([k, [name, text, bg, box, ink, hot]]) => `<button type="button" role="radio" data-k="${k}"><svg viewBox="0 0 54 36" aria-hidden="true"><path fill="${bg}" d="M0 0h54v36H0z"/><path fill="${box}" d="M4 10h30v22H4zM37 10h13v22H37z"/><circle cx="19" cy="21" r="8" fill="${bg}" stroke="${hot}" stroke-width="1.5"/><path stroke="${ink}" stroke-width="2" d="M4 5h18M39 14h9M39 19h9"/><path stroke="${hot}" stroke-width="2" d="M39 24h6"/></svg><span>${name}<small>${text}</small></span><em></em></button>`).join(''); nameStyle(); };
+drawStyles();
 function openStyles(on) { styleBox.hidden = !on; styleBtn.setAttribute('aria-expanded', on); if (!on) return; const r = styleBtn.getBoundingClientRect(); styleBox.style.top = r.bottom + 6 + 'px'; styleBox.style.right = Math.max(12, root.clientWidth - r.right) + 'px'; styleBox.style.maxHeight = innerHeight - r.bottom - 18 + 'px'; styleBox.querySelector('[aria-checked=true]').focus(); }
 styleBtn.addEventListener('click', () => openStyles(styleBox.hidden));
 addEventListener('pointerdown', e => { if (!styleBox.hidden && !e.target.closest('#styles,#style')) openStyles(false); });
 styleBox.addEventListener('keydown', e => { const all = [...styleBox.children], i = all.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); all[(i + d + all.length) % all.length].focus(); } else if (e.key === 'Escape') { openStyles(false); styleBtn.focus(); } });
-styleBox.addEventListener('click', e => { const k = e.target.closest('button')?.dataset.k; if (k) useStyle(k); });
-addEventListener('storage', e => { if (e.key === 'style') { root.dataset.style = savedStyle(); nameStyle(); globe?.setStyle(root.dataset.style); } }); // 動態桌布跟著主視窗換
+styleBox.addEventListener('click', e => { const k = e.target.closest('button')?.dataset.k; if (k === 'own') { openStyles(false); useStyle(k); openOwn(true); } else if (k) { openOwn(false); useStyle(k); } });
+const dress = k => { const d = wear(k); nameStyle(); globe?.setStyle(root.dataset.style, d?.globe); return d; };
+addEventListener('storage', e => { if (e.key === 'style' || e.key === 'styleown') { own = null; dress(savedStyle()); } }); // 動態桌布跟著主視窗換
 function useStyle(next) {
-  if (next === root.dataset.style) return;
+  if (next === style) return;
   localStorage.setItem('style', next);
   // 沒有手動設定過動態效果時，選以動畫為主的風格就一併開啟
-  if (['holo', 'radar', 'aurora', 'rgb'].includes(next) && !localStorage.getItem('motion')) setMotion(true);
-  const apply = () => { root.dataset.style = next; nameStyle(); globe?.setStyle(next); };
-  motion && document.startViewTransition ? document.startViewTransition(apply) : apply();
+  if (['holo', 'radar', 'aurora', 'rgb', 'own'].includes(next) && !localStorage.getItem('motion')) setMotion(true);
+  motion && next !== 'own' && document.startViewTransition ? document.startViewTransition(() => { dress(next); }) : dress(next);
 }
+// 自訂風格的面板；一邊調整，畫面一邊跟著變
+const ownBox = $('#own'), ownIn = k => ownBox.querySelector(`[data-o=${k}]`);
+ownIn('base').innerHTML = Object.entries(STYLES).map(([k, x]) => `<option value="${k}">${x[0]}</option>`).join('');
+function drawOwn() {
+  const d = dress('own'), lights = ['aurora', 'rgb'].includes(own.base);
+  for (const e of ownBox.querySelectorAll('[data-o]')) { const v = own[e.dataset.o]; if (e.value !== String(v)) e.value = v; const t = e.nextElementSibling; if (t) t.textContent = e.type === 'color' ? v : e.dataset.o === 'speed' ? `${v.toFixed(1)} 倍` : `${Math.round(v * 100)}%`; }
+  $('#ownlight').hidden = !lights; $('#ownduo').hidden = own.light !== 'duo'; $('#ownnote').innerHTML = [...d.notes, ...(lights ? motion ? [] : ['「動態效果」目前關閉，開啟後燈光才會流動。'] : ['底稿選「極光」或「RGB」時，還能調整流動的燈光。'])].join('<br>');
+}
+function openOwn(on) { ownBox.hidden = !on; if (!on) return; useStyle('own'); drawOwn(); const y = Math.max(12, styleBtn.getBoundingClientRect().bottom + 6); ownBox.style.top = y + 'px'; ownBox.style.maxHeight = innerHeight - y - 12 + 'px'; ownIn('base').focus({ preventScroll: true }); }
+const keepOwn = () => { localStorage.setItem('styleown', JSON.stringify(own)); drawStyles(); };
+ownBox.addEventListener('input', e => {
+  const k = e.target.dataset.o; if (!k) return;
+  // 沒改過顏色時，換底稿就一併換成該風格的顏色
+  if (k === 'base' && own.glow === STYLES[own.base][5] && own.bg === STYLES[own.base][2]) [own.glow, own.bg] = [STYLES[e.target.value][5], STYLES[e.target.value][2]];
+  own[k] = e.target.type === 'range' ? +e.target.value : e.target.value; drawOwn();
+});
+ownBox.addEventListener('change', keepOwn);
+ownBox.addEventListener('keydown', e => { if (e.key === 'Escape') { openOwn(false); styleBtn.focus(); } });
+$('#ownclose').addEventListener('click', () => { openOwn(false); styleBtn.focus(); });
+$('#ownreset').addEventListener('click', () => { own = clean({ base: own.base }, STYLES); drawOwn(); keepOwn(); });
+$('#ownopen').addEventListener('click', () => openOwn(true));
 async function loadMap() {
   try {
     const [m, land] = await Promise.all([api('/api/map'), api('/land.json')]);
     if (!m.cables.length) return void setTimeout(loadMap, 5000);
-    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) side === 'hosting' ? pickHost(h.mark, true) : pickOutage(h.mark); if (h?.storm) seeStorm(); if (h?.sat != null) pickSat(h.sat); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false); if (wall) startShow();
+    map = m; globe = new Globe($('#map canvas'), { land, ...m, onHover, motion, style: root.dataset.style }); if (style === 'own') dress('own'); globe.onClick = h => { if (h?.stop && liveSpots().spots.some(s => s.key === h.stop)) pickSpot(h.stop); if (h?.mark) side === 'hosting' ? pickHost(h.mark, true) : pickOutage(h.mark); if (h?.storm) seeStorm(); if (h?.sat != null) pickSat(h.sat); if (worldOn()) { pickedCable = h?.cable && h.cable !== pickedCable ? h.cable : null; natBar(true); renderSpecs(); drawRoute(false); } }; applyNation(abroadNow()); paintCables(); renderRoutes(); drawRoute(false); if (wall) startShow();
     // 路網約需 0.2 秒建立，等畫面先出來
     setTimeout(() => { try { net = network(m.cables, land); drawRoute(false); } catch { /* 沒有路網時仍以弧線表示 */ } }, 600);
   } catch { setTimeout(loadMap, 5000); }

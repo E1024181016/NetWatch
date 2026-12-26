@@ -13,6 +13,30 @@ const PROBE: [u64; 3] = [30, 60, 120];
 const SERVICE: [u64; 4] = [60, 120, 300, 600];
 const ROUTE: [u64; 4] = [0, 15, 30, 60];
 
+/// 語音播報；唸哪些事件沿用通知類別與勿擾時段
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Voice {
+    pub on: bool, pub volume: u32, /* 語速，-10 到 10 */ pub rate: i32, /* 語音代號，空的用系統的第一個 */ pub who: String,
+    /// 連同說明一起唸
+    pub full: bool,
+}
+impl Default for Voice { fn default() -> Self { Voice { on: false, volume: 80, rate: 0, who: String::new(), full: false } } }
+const RATE: [i32; 3] = [-3, 0, 3];
+/// 整理成適合唸出來的句子：去掉括號、換成口語的單位
+pub fn spoken(title: &str, detail: &str, full: bool) -> String {
+    let clean = |s: &str| {
+        let (mut o, mut deep) = (String::new(), 0);
+        for c in s.chars() { match c { '（' | '(' => deep += 1, '）' | ')' if deep > 0 => deep -= 1, _ if deep > 0 => {} '：' | '\n' | '；' => o.push('，'), '→' => o.push_str('到'.encode_utf8(&mut [0; 4])), '「' | '」' => {} c => o.push(c) } }
+        o.replace(" ms", " 毫秒").replace("DNS", "D N S").replace("IPv", "I P v").replace("NetWatch", "Net Watch")
+    };
+    let mut t = clean(title);
+    if full && !detail.is_empty() { t = format!("{}。{}", t.trim_end_matches('。'), clean(detail)); }
+    // 太長時停在最後一個完整的句子
+    if t.chars().count() > 200 { let cut: String = t.chars().take(200).collect(); t = cut.rfind('。').map_or(cut.clone(), |i| cut[..i].into()); }
+    t
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -24,9 +48,10 @@ pub struct Settings {
     pub quiet: bool, pub from: u32, pub to: u32, pub urgent: bool,
     /// 用過的最長間隔（延遲、服務）；回顧較早的紀錄時才不會把間隔誤認為沒有量測
     pub slow: [u64; 2],
+    pub voice: Voice,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { probe: None, service: None, route: None, update: None, webhook: None, svc_off: vec![], kind_off: vec![], recover: true, quiet: false, from: 23 * 60, to: 7 * 60, urgent: true, slow: [0, 0] } }
+    fn default() -> Self { Settings { probe: None, service: None, route: None, update: None, webhook: None, svc_off: vec![], kind_off: vec![], recover: true, quiet: false, from: 23 * 60, to: 7 * 60, urgent: true, slow: [0, 0], voice: Voice::default() } }
 }
 fn clock(s: &str) -> Option<u32> {
     let (h, m) = s.split_once(':')?;
@@ -69,6 +94,11 @@ impl Settings {
             "urgent" => self.urgent = on()?,
             "from" => self.from = clock(value).ok_or(BAD)?,
             "to" => self.to = clock(value).ok_or(BAD)?,
+            "voice" => self.voice.on = on()?,
+            "voice:full" => self.voice.full = on()?,
+            "voice:volume" => self.voice.volume = value.parse().ok().filter(|v| (10..=100).contains(v)).ok_or(BAD)?,
+            "voice:rate" => self.voice.rate = value.parse().ok().filter(|v| RATE.contains(v)).ok_or(BAD)?,
+            "voice:who" => self.voice.who = Some(value).filter(|v| v.len() <= 300).ok_or(BAD)?.into(),
             "webhook" => {
                 let v = value.trim();
                 if !v.is_empty() && (v.len() > 2000 || !url::Url::parse(v).is_ok_and(|u| matches!(u.scheme(), "https" | "http") && u.host_str().is_some())) { return Err("請輸入完整網址，例如 https://discord.com/api/webhooks/…"); }
@@ -85,7 +115,7 @@ impl Settings {
     /// webhook 網址等同密碼，只回傳主機名稱
     pub fn view(&self, c: &Config) -> Value {
         json!({ "probe": self.probe(c), "service": self.service(c), "route": self.route(c), "update": self.update(c), "recover": self.recover,
-            "quiet": self.quiet, "from": text(self.from), "to": text(self.to), "urgent": self.urgent,
+            "quiet": self.quiet, "from": text(self.from), "to": text(self.to), "urgent": self.urgent, "voice": self.voice,
             "webhook": url::Url::parse(self.webhook(c)).ok().and_then(|u| u.host_str().map(str::to_string)),
             "choices": { "probe": choices(&PROBE, c.probe_interval_sec, 0), "service": choices(&SERVICE, c.service_interval_sec, c.service_interval_sec), "route": choices(&ROUTE, c.route_interval_min.max(0) as u64, 0) },
             "kinds": KINDS.iter().map(|(id, name, note)| json!({ "id": id, "name": name, "note": note, "on": !self.kind_off.iter().any(|k| k == id) })).collect::<Vec<_>>(),
@@ -114,6 +144,17 @@ mod tests {
         assert!(!s.allows("svc", "critical", 0) && s.allows("net", "good", 0));
         s.recover = false;
         assert!(!s.allows("net", "good", 0) && s.allows("update", "good", 0));
+    }
+    #[test]
+    fn voice() {
+        assert_eq!(spoken("新增海纜障礙：亞太直達海纜 APG", "2026-05-20 斷纜", false), "新增海纜障礙，亞太直達海纜 APG");
+        assert_eq!(spoken("Google DNS 改由日本的機房服務", "原本在台灣（台北）。約 30 ms。", true), "Google D N S 改由日本的機房服務。原本在台灣。約 30 毫秒。");
+        assert!(spoken("a", &"很長的說明。".repeat(80), true).chars().count() <= 200);
+        let (c, mut s) = (cfg(), Settings::default());
+        assert!(!s.voice.on, "預設關閉");
+        for (k, v) in [("voice", "1"), ("voice:volume", "40"), ("voice:rate", "-3"), ("voice:full", "1")] { assert_eq!(s.set(&c, k, v), Ok(())); }
+        assert_eq!((s.voice.on, s.voice.volume, s.voice.rate, s.voice.full), (true, 40, -3, true));
+        for (k, v) in [("voice:volume", "0"), ("voice:volume", "101"), ("voice:rate", "9"), ("voice", "x")] { assert!(s.set(&c, k, v).is_err(), "{k}={v}"); }
     }
     #[test]
     fn changes() {
